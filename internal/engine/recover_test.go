@@ -21,7 +21,7 @@ func TestRecover_UsesPerTaskSnapshot_NotCurrentConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	// In-flight task that started under the real pipeline.
-	if err := st.CreateTask(ctx, &store.Task{ID: "issue-9", Issue: 9, Repo: "o/r",
+	if err := st.CreateTask(ctx, &store.Task{ID: "issue-9", Key: "9", Repo: "o/r",
 		Branch: "agent/issue-9", CurrentState: "implementing", WorkflowSnapshot: string(raw)}); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestRecover_InvalidSnapshot_IsSkipped(t *testing.T) {
 	st := newStore(t)
 	ctx := context.Background()
 	// Structurally valid YAML but schema-invalid (missing required name/states).
-	if err := st.CreateTask(ctx, &store.Task{ID: "issue-4", Issue: 4, Repo: "o/r",
+	if err := st.CreateTask(ctx, &store.Task{ID: "issue-4", Key: "4", Repo: "o/r",
 		Branch: "agent/issue-4", CurrentState: "implementing", WorkflowSnapshot: "version: 0\n"}); err != nil {
 		t.Fatal(err)
 	}

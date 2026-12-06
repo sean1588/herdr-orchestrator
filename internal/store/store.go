@@ -17,10 +17,11 @@ import (
 // time.Time.Equal, which ignores the monotonic clock reading stripped here).
 const timeLayout = time.RFC3339Nano
 
-const schema = `
-CREATE TABLE IF NOT EXISTS tasks (
+// tasksColumns is the current tasks table. key is TEXT, not INTEGER: an
+// integer-affinity column would turn a key like 1e5 into 100000.
+const tasksColumns = `
     id            TEXT PRIMARY KEY,
-    issue         INTEGER NOT NULL,
+    key           TEXT NOT NULL,
     repo          TEXT NOT NULL,
     branch        TEXT NOT NULL,
     current_state TEXT NOT NULL,
@@ -34,8 +35,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     pr_number     INTEGER,
     retry_counts  TEXT NOT NULL,
     created_at    TEXT NOT NULL,
-    updated_at    TEXT NOT NULL
-);
+    updated_at    TEXT NOT NULL`
+
+const schema = `
+CREATE TABLE IF NOT EXISTS tasks (` + tasksColumns + `);
 
 CREATE TABLE IF NOT EXISTS audit (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,7 +112,80 @@ func applyMigrations(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("store: migrate %s: %w", m.name, err)
 		}
 	}
+	return migrateIssueToKey(ctx, db)
+}
+
+// migrateIssueToKey rebuilds a pre-key tasks table so the source key is TEXT.
+// ADD COLUMN cannot do this: an INTEGER-affinity column silently rewrites a
+// key like 1e5 into 100000, and the old issue column must not survive. A table
+// that already has key is left alone, so a second open is a no-op.
+func migrateIssueToKey(ctx context.Context, db *sql.DB) error {
+	hasKey, err := tasksHaveColumn(ctx, db, "key")
+	if err != nil {
+		return err
+	}
+	if hasKey {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: migrate key: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE tasks_new (`+tasksColumns+`)`); err != nil {
+		return fmt.Errorf("store: migrate key: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO tasks_new (
+			id, key, repo, branch, current_state, pane_id, pane_spawn_state,
+			workflow_snapshot, state_entry_head, agent_status, agent_status_at,
+			state_entered_at, pr_number, retry_counts, created_at, updated_at)
+		SELECT
+			id, CAST(issue AS TEXT), repo, branch, current_state, pane_id, pane_spawn_state,
+			workflow_snapshot, state_entry_head, agent_status, agent_status_at,
+			state_entered_at, pr_number, retry_counts, created_at, updated_at
+		FROM tasks`); err != nil {
+		return fmt.Errorf("store: migrate key: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE tasks`); err != nil {
+		return fmt.Errorf("store: migrate key: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE tasks_new RENAME TO tasks`); err != nil {
+		return fmt.Errorf("store: migrate key: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: migrate key: %w", err)
+	}
 	return nil
+}
+
+func tasksHaveColumn(ctx context.Context, db *sql.DB, name string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(tasks)`)
+	if err != nil {
+		return false, fmt.Errorf("store: table info: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid     int
+			col     string
+			typ     string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &col, &typ, &notnull, &dflt, &pk); err != nil {
+			return false, fmt.Errorf("store: table info: %w", err)
+		}
+		if col == name {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("store: table info: %w", err)
+	}
+	return false, nil
 }
 
 // Close releases the underlying database handle.
@@ -137,9 +213,9 @@ func (s *Store) CreateTask(ctx context.Context, t *Task) error {
 
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO tasks
-			(id, issue, repo, branch, current_state, pane_id, pane_spawn_state, workflow_snapshot, state_entry_head, agent_status, agent_status_at, state_entered_at, pr_number, retry_counts, created_at, updated_at)
+			(id, key, repo, branch, current_state, pane_id, pane_spawn_state, workflow_snapshot, state_entry_head, agent_status, agent_status_at, state_entered_at, pr_number, retry_counts, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.Issue, t.Repo, t.Branch, t.CurrentState, t.PaneID, t.PaneSpawnState, t.WorkflowSnapshot,
+		t.ID, t.Key, t.Repo, t.Branch, t.CurrentState, t.PaneID, t.PaneSpawnState, t.WorkflowSnapshot,
 		t.StateEntryHead, t.AgentStatus, formatTime(t.AgentStatusAt), formatTime(t.StateEnteredAt),
 		prNumberArg(t.PRNumber), rc,
 		t.CreatedAt.Format(timeLayout), t.UpdatedAt.Format(timeLayout),
@@ -153,7 +229,7 @@ func (s *Store) CreateTask(ctx context.Context, t *Task) error {
 // GetTask returns the task with the given id, or ErrNotFound.
 func (s *Store) GetTask(ctx context.Context, id string) (*Task, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, issue, repo, branch, current_state, pane_id, pane_spawn_state, workflow_snapshot, state_entry_head, agent_status, agent_status_at, state_entered_at, pr_number, retry_counts, created_at, updated_at
+		SELECT id, key, repo, branch, current_state, pane_id, pane_spawn_state, workflow_snapshot, state_entry_head, agent_status, agent_status_at, state_entered_at, pr_number, retry_counts, created_at, updated_at
 		FROM tasks WHERE id = ?`, id)
 
 	t, err := scanTask(row)
@@ -203,7 +279,7 @@ func (s *Store) UpdateTask(ctx context.Context, t *Task) error {
 // filter terminal states themselves.
 func (s *Store) List(ctx context.Context) ([]Task, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, issue, repo, branch, current_state, pane_id, pane_spawn_state, workflow_snapshot, state_entry_head, agent_status, agent_status_at, state_entered_at, pr_number, retry_counts, created_at, updated_at
+		SELECT id, key, repo, branch, current_state, pane_id, pane_spawn_state, workflow_snapshot, state_entry_head, agent_status, agent_status_at, state_entered_at, pr_number, retry_counts, created_at, updated_at
 		FROM tasks ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list tasks: %w", err)
@@ -309,7 +385,7 @@ func scanTask(sc scanner) (*Task, error) {
 		statusAt  string
 		enteredAt string
 	)
-	if err := sc.Scan(&t.ID, &t.Issue, &t.Repo, &t.Branch, &t.CurrentState, &t.PaneID, &t.PaneSpawnState,
+	if err := sc.Scan(&t.ID, &t.Key, &t.Repo, &t.Branch, &t.CurrentState, &t.PaneID, &t.PaneSpawnState,
 		&t.WorkflowSnapshot, &t.StateEntryHead, &t.AgentStatus, &statusAt, &enteredAt,
 		&pr, &rc, &created, &updated); err != nil {
 		return nil, err

@@ -282,9 +282,9 @@ function agentText(t) {
 }
 
 function issueCell(t) {
-  var label = "#" + t.issue;
+  var label = String(t.key);
   if (!t.repo) return label;
-  return link(github(t.repo, "issues", t.issue), label);
+  return link(github(t.repo, "issues", t.key), label);
 }
 
 function prCell(t) {
@@ -326,10 +326,10 @@ function auditText(issue) {
 
 function taskRow(t) {
   var tr = el("tr", t.state === "escalated" ? "task escalated" : "task");
-  tr.dataset.issue = String(t.issue);
+  tr.dataset.key = String(t.key);
   tr.tabIndex = 0;
   tr.setAttribute("role", "button");
-  tr.setAttribute("aria-expanded", expanded.has(t.issue) ? "true" : "false");
+  tr.setAttribute("aria-expanded", expanded.has(t.key) ? "true" : "false");
   tr.append(
     cell(issueCell(t)),
     cell(t.state),
@@ -340,12 +340,12 @@ function taskRow(t) {
   );
   tr.addEventListener("click", function (ev) {
     if (ev.target.closest("a")) return;
-    toggle(t.issue);
+    toggle(t.key);
   });
   tr.addEventListener("keydown", function (ev) {
     if (ev.key !== "Enter" && ev.key !== " ") return;
     ev.preventDefault();
-    toggle(t.issue);
+    toggle(t.key);
   });
   return tr;
 }
@@ -363,7 +363,7 @@ function fill(tbody, tasks) {
   var rows = [];
   tasks.forEach(function (t) {
     rows.push(taskRow(t));
-    if (expanded.has(t.issue)) rows.push(auditRow(t.issue));
+    if (expanded.has(t.key)) rows.push(auditRow(t.key));
   });
   tbody.replaceChildren.apply(tbody, rows);
 }
@@ -382,7 +382,7 @@ function selectingText() {
 
 function focusedIssue() {
   var node = document.activeElement;
-  return node && node.dataset ? node.dataset.issue || "" : "";
+  return node && node.dataset ? node.dataset.key || "" : "";
 }
 
 function render() {
@@ -396,7 +396,7 @@ function render() {
   document.getElementById("active-count").textContent = "(" + parts.active.length + ")";
   document.getElementById("settled-count").textContent = "(" + parts.settled.length + ")";
   if (focus) {
-    var again = document.querySelector('tr[data-issue="' + focus + '"]');
+    var again = document.querySelector('tr[data-key="' + focus + '"]');
     if (again) again.focus();
   }
 }
@@ -419,7 +419,7 @@ function storeAudit(issue, entries) {
 function refreshAudits() {
   var issues = Array.from(expanded);
   return Promise.all(issues.map(function (issue) {
-    return callTool("get_audit", { issue: issue }).then(function (entries) {
+    return callTool("get_audit", { key: issue }).then(function (entries) {
       storeAudit(issue, entries);
     }).catch(function () {
       var prev = audits.get(issue);
@@ -436,7 +436,7 @@ function toggle(issue) {
   }
   expanded.add(issue);
   render();
-  callTool("get_audit", { issue: issue }).then(function (entries) {
+  callTool("get_audit", { key: issue }).then(function (entries) {
     storeAudit(issue, entries);
     if (expanded.has(issue)) render();
   }).catch(function () {

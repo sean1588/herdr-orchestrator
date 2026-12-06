@@ -20,7 +20,7 @@ func seedPROpen(t *testing.T, st *store.Store, pr int) *store.Task {
 	t.Helper()
 	n := pr
 	task := &store.Task{
-		ID: "issue-5", Issue: 5, Branch: "agent/issue-5",
+		ID: "issue-5", Key: "5", Branch: "agent/issue-5",
 		CurrentState: "pr_open", PRNumber: &n,
 	}
 	if err := st.CreateTask(context.Background(), task); err != nil {
@@ -246,7 +246,7 @@ func TestIntake_StaleVerdictNotReconsumed_IsError(t *testing.T) {
 	b := agentDoneBackend() // triager reaches done but writes nothing
 	e := newEngine(t, st, b, &fakeGH{}, 5*time.Second)
 	e.goal = "queued"
-	task := &store.Task{ID: "issue-9", Issue: 9, Branch: "agent/issue-9", CurrentState: "intake"}
+	task := &store.Task{ID: "issue-9", Key: "9", Branch: "agent/issue-9", CurrentState: "intake"}
 	if err := st.CreateTask(context.Background(), task); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestFeedbackTask_MissingVerdict_LogsWarning(t *testing.T) {
 	var buf bytes.Buffer
 	e.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	pr := 42
-	task := &store.Task{ID: "issue-5", Issue: 5, Branch: "agent/issue-5", CurrentState: "changes_requested", PRNumber: &pr}
+	task := &store.Task{ID: "issue-5", Key: "5", Branch: "agent/issue-5", CurrentState: "changes_requested", PRNumber: &pr}
 	// no verdict file present -> the read fails
 
 	if _, _, err := e.feedbackTask(task, "review_feedback"); err != nil {
@@ -294,7 +294,7 @@ func TestIntake_TriageVerdict_Branches(t *testing.T) {
 			b.verdictOnSpawn = map[string]string{"triager": `{"verdict":"` + tt.verdict + `","feedback":""}`}
 			e := newEngine(t, st, b, &fakeGH{}, 5*time.Second)
 			e.goal = tt.goal
-			task := &store.Task{ID: "issue-9", Issue: 9, Branch: "agent/issue-9", CurrentState: "intake"}
+			task := &store.Task{ID: "issue-9", Key: "9", Branch: "agent/issue-9", CurrentState: "intake"}
 			if err := st.CreateTask(context.Background(), task); err != nil {
 				t.Fatal(err)
 			}
@@ -309,7 +309,7 @@ func TestIntake_TriageVerdict_Branches(t *testing.T) {
 			if b.spawns != 1 {
 				t.Errorf("triager should spawn exactly once, got %d", b.spawns)
 			}
-			if len(b.spawnLog) > 0 && !strings.Contains(b.spawnLog[0].Kickoff, "Triage issue") {
+			if len(b.spawnLog) > 0 && !strings.Contains(b.spawnLog[0].Kickoff, "Triage the issue") {
 				t.Errorf("intake spawn kickoff = %q, want a triage kickoff", b.spawnLog[0].Kickoff)
 			}
 		})
@@ -327,7 +327,7 @@ func TestIntake_TriagerTask_CarriesRubricAndIssueNoPR(t *testing.T) {
 	gh := &fakeGH{issue: &github.Issue{Number: 9, Title: "Add feature", Body: "the details"}}
 	e := newEngine(t, st, b, gh, 5*time.Second)
 	e.goal = "queued"
-	task := &store.Task{ID: "issue-9", Issue: 9, Branch: "agent/issue-9", CurrentState: "intake"}
+	task := &store.Task{ID: "issue-9", Key: "9", Branch: "agent/issue-9", CurrentState: "intake"}
 	if err := st.CreateTask(context.Background(), task); err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestIntake_TriagerTask_CarriesRubricAndIssueNoPR(t *testing.T) {
 	if strings.Contains(string(content), "PR #") {
 		t.Errorf("triage task must not reference a PR:\n%s", content)
 	}
-	if !strings.Contains(sp.Kickoff, "Triage issue #9") || !strings.Contains(sp.Kickoff, verdictPath(e.taskDir, task.ID)) {
+	if !strings.Contains(sp.Kickoff, "Triage the issue 9 described in") || !strings.Contains(sp.Kickoff, verdictPath(e.taskDir, task.ID)) {
 		t.Errorf("kickoff does not instruct writing the verdict for issue 9: %q", sp.Kickoff)
 	}
 }

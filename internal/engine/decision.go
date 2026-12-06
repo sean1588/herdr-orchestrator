@@ -141,7 +141,7 @@ func (e *Engine) triageTask(ctx context.Context, task *store.Task, decisionName 
 	}
 	issue, err := e.sourceItem(ctx, task)
 	if err != nil {
-		return "", "", fmt.Errorf("triage: fetch source item %q: %w", sourceKey(task), err)
+		return "", "", fmt.Errorf("triage: fetch source item %q: %w", task.Key, err)
 	}
 	path := filepath.Join(e.taskDir, "triage-task-"+task.ID+".md")
 	body := fmt.Sprintf("%s\n\n## Issue under triage\n\n# %s\n\n%s\n", rubric, issue.Title, issue.Body)
@@ -153,8 +153,8 @@ func (e *Engine) triageTask(ctx context.Context, task *store.Task, decisionName 
 	}
 	vp := verdictPath(e.taskDir, task.ID)
 	kickoff = fmt.Sprintf(
-		"Triage issue #%d following the rubric in %s. When done, write your verdict as JSON {\"verdict\": one of %v, \"feedback\": \"...\"} to %s. Stop when the verdict file is written.",
-		task.Issue, path, d.Verdicts, vp)
+		"Triage the issue %s described in %s. When done, write your verdict as JSON {\"verdict\": one of %v, \"feedback\": \"...\"} to %s. Stop when the verdict file is written.",
+		task.Key, path, d.Verdicts, vp)
 	return path, kickoff, nil
 }
 

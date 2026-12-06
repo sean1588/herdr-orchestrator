@@ -23,14 +23,14 @@ const queueDepth = 128
 // daemon poll loop never panics on a zero value.
 const defaultInterval = 30 * time.Second
 
-// Scheduler drives discovered issues concurrently. All external dependencies are
-// injected as funcs so it is unit-testable without the engine, store, or gh.
-// Scheduler preserves the numeric GitHub control API.
-type Scheduler = SchedulerOf[int]
+// Scheduler drives discovered work concurrently, keyed by the opaque source
+// key. All external dependencies are injected as funcs so it is unit-testable
+// without the engine, store, or gh.
+type Scheduler = SchedulerOf[string]
 
-// SchedulerOf also accepts opaque string keys for sources such as Notion.
-// A scheduler serves one source collection; use source-qualified keys when
-// multiplexing collections to avoid sharing claims between unrelated items.
+// SchedulerOf serves one source collection. K is that source's key. Use
+// source-qualified keys when multiplexing collections, so claims never collide
+// across them.
 type SchedulerOf[K ~int | ~string] struct {
 	List        func(ctx context.Context) ([]K, error)                  // discover candidate issues
 	Disposition func(ctx context.Context, issue K) (Disposition, error) // whether the issue's task is open, stopped, or finished

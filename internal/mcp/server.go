@@ -22,9 +22,9 @@ type Server struct {
 }
 
 // New builds a Server. reader is the read surface (*store.Store), ctrl the
-// control surface (*scheduler.Scheduler), and taskID the canonical issue→id
+// control surface (*scheduler.Scheduler), and taskID the canonical key→id
 // formatter (engine.TaskID) so the id format is not duplicated here.
-func New(reader Reader, ctrl Controller, taskID func(int) string, log *slog.Logger) *Server {
+func New(reader Reader, ctrl Controller, taskID func(string) string, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}

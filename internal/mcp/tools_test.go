@@ -16,14 +16,14 @@ func sampleTasks() map[string]store.Task {
 	pr := 42
 	return map[string]store.Task{
 		"issue-7": {
-			ID: "issue-7", Issue: 7, Repo: "owner/repo", Branch: "agent/issue-7",
+			ID: "issue-7", Key: "7", Repo: "owner/repo", Branch: "agent/issue-7",
 			CurrentState: "pr_open", PRNumber: &pr,
 			RetryCounts: map[string]int{"changes_requested": 1},
 			CreatedAt:   time.Date(2026, 7, 3, 10, 0, 0, 0, time.UTC),
 			UpdatedAt:   time.Date(2026, 7, 3, 11, 0, 0, 0, time.UTC),
 		},
 		"issue-8": {
-			ID: "issue-8", Issue: 8, Repo: "owner/repo", Branch: "agent/issue-8",
+			ID: "issue-8", Key: "8", Repo: "owner/repo", Branch: "agent/issue-8",
 			CurrentState: "implementing", // no PR, no retries
 			CreatedAt:    time.Date(2026, 7, 3, 9, 0, 0, 0, time.UTC),
 			UpdatedAt:    time.Date(2026, 7, 3, 9, 30, 0, 0, time.UTC),
@@ -133,11 +133,11 @@ func TestMissingIssueArg(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !out.Result.IsError || !strings.Contains(out.Result.Content[0].Text, "issue") {
-		t.Fatalf("missing issue should be a tool error, got: %+v", out.Result)
+	if !out.Result.IsError || !strings.Contains(out.Result.Content[0].Text, "key") {
+		t.Fatalf("missing key should be a tool error naming key, got: %+v", out.Result)
 	}
 	if len(fc.calls) != 0 {
-		t.Fatalf("controller must not be called for a missing issue, calls=%v", fc.calls)
+		t.Fatalf("controller must not be called for a missing key, calls=%v", fc.calls)
 	}
 }
 
@@ -158,9 +158,9 @@ func TestEnqueueTool(t *testing.T) {
 // not spawned yet.
 func messageTasks() map[string]store.Task {
 	return map[string]store.Task{
-		"issue-8":  {ID: "issue-8", Issue: 8, CurrentState: "implementing", PaneID: "w3:p1"},
-		"issue-9":  {ID: "issue-9", Issue: 9, CurrentState: "merged", PaneID: "w4:p1"},
-		"issue-10": {ID: "issue-10", Issue: 10, CurrentState: "implementing"},
+		"issue-8":  {ID: "issue-8", Key: "8", CurrentState: "implementing", PaneID: "w3:p1"},
+		"issue-9":  {ID: "issue-9", Key: "9", CurrentState: "merged", PaneID: "w4:p1"},
+		"issue-10": {ID: "issue-10", Key: "10", CurrentState: "implementing"},
 	}
 }
 
@@ -237,5 +237,62 @@ func TestMessageTool_DeliveryFailureIsAToolErrorAndNotAudited(t *testing.T) {
 	}
 	if len(fa.entries) != 0 {
 		t.Errorf("an undelivered message must not be audited, got %+v", fa.entries)
+	}
+}
+
+func TestGetTask_ResolvesKey(t *testing.T) {
+	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
+	tasks := map[string]store.Task{
+		"issue-117":     {ID: "issue-117", Key: "117", CurrentState: "queued", CreatedAt: now, UpdatedAt: now},
+		"issue-PROJ-12": {ID: "issue-PROJ-12", Key: "PROJ-12", CurrentState: "queued", CreatedAt: now, UpdatedAt: now},
+	}
+	h := newTestHandler(fakeReader{tasks: tasks}, &fakeController{})
+	for _, tc := range []struct {
+		name, args string
+		wantErr    bool
+		wantKey    string
+		wantIssue  any
+	}{
+		{name: "key", args: `{"key":"117"}`, wantKey: "117", wantIssue: float64(117)},
+		{name: "deprecated issue", args: `{"issue":117}`, wantKey: "117", wantIssue: float64(117)},
+		{name: "neither", args: `{}`, wantErr: true},
+		{name: "opaque key", args: `{"key":"PROJ-12"}`, wantKey: "PROJ-12"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_task","arguments":%s}}`, tc.args)
+			raw, _ := h.handle(context.Background(), []byte(req))
+			var out struct {
+				Result callResult `json:"result"`
+			}
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantErr {
+				if !out.Result.IsError || len(out.Result.Content) == 0 || !strings.Contains(out.Result.Content[0].Text, "key") {
+					t.Fatalf("got %+v, want a tool error naming key", out.Result)
+				}
+				return
+			}
+			if out.Result.IsError {
+				t.Fatalf("get_task: %+v", out.Result)
+			}
+			var view map[string]any
+			if err := json.Unmarshal([]byte(out.Result.Content[0].Text), &view); err != nil {
+				t.Fatal(err)
+			}
+			if view["key"] != tc.wantKey {
+				t.Errorf("key = %v, want %s", view["key"], tc.wantKey)
+			}
+			got, present := view["issue"]
+			if tc.wantIssue == nil {
+				if present {
+					t.Errorf("issue = %v, want the field absent; body %s", got, out.Result.Content[0].Text)
+				}
+				return
+			}
+			if !present || got != tc.wantIssue {
+				t.Errorf("issue = %v (present %v), want %v", got, present, tc.wantIssue)
+			}
+		})
 	}
 }

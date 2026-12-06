@@ -105,7 +105,8 @@ func TestIssueSourceListsOnlyTheFrontier(t *testing.T) {
 		return fmt.Sprintf(`{"number":%d,"blockedBy":{"nodes":[%s],"totalCount":%d}}`, n, strings.Join(blockers, ","), len(blockers))
 	}
 	type held struct {
-		Issue    int   `json:"issue"`
+		Issue int `json:"issue"`
+
 		Blockers []int `json:"blockers"`
 	}
 	for _, tc := range []struct {

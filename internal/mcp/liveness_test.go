@@ -30,7 +30,7 @@ func livenessHandler(tasks map[string]store.Task) *handler {
 func TestTaskView_CarriesLiveness(t *testing.T) {
 	tasks := map[string]store.Task{
 		"issue-8": {
-			ID: "issue-8", Issue: 8, Repo: "owner/repo", Branch: "agent/issue-8",
+			ID: "issue-8", Key: "8", Repo: "owner/repo", Branch: "agent/issue-8",
 			CurrentState:   "implementing",
 			AgentStatus:    "blocked",
 			AgentStatusAt:  testNow.Add(-40 * time.Minute),
@@ -68,7 +68,7 @@ func TestTaskView_CarriesLiveness(t *testing.T) {
 func TestTaskView_UnknownAgesAreOmitted(t *testing.T) {
 	tasks := map[string]store.Task{
 		"issue-9": {
-			ID: "issue-9", Issue: 9, CurrentState: "queued",
+			ID: "issue-9", Key: "9", CurrentState: "queued",
 			CreatedAt: testNow, UpdatedAt: testNow,
 		},
 	}
@@ -87,7 +87,7 @@ func TestTaskView_UnknownAgesAreOmitted(t *testing.T) {
 // A handler with no deadline reporter still serves a valid view.
 func TestTaskView_WithoutDeadlinesStillWorks(t *testing.T) {
 	tasks := map[string]store.Task{
-		"issue-9": {ID: "issue-9", Issue: 9, CurrentState: "implementing", CreatedAt: testNow, UpdatedAt: testNow},
+		"issue-9": {ID: "issue-9", Key: "9", CurrentState: "implementing", CreatedAt: testNow, UpdatedAt: testNow},
 	}
 	h := newTestHandler(fakeReader{tasks: tasks}, &fakeController{})
 	res, _ := call(h, "get_task", 9)

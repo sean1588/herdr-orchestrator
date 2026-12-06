@@ -26,6 +26,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -223,8 +224,8 @@ func New(c Config) *Engine {
 // --config: the daemon re-drives non-settled tasks on every poll and on restart,
 // so without this an operator editing the config file would silently change the
 // rules for work already in flight.
-func (e *Engine) Run(ctx context.Context, issue int) (string, error) {
-	task, created, err := e.ensureTask(ctx, issue)
+func (e *Engine) Run(ctx context.Context, key string) (string, error) {
+	task, created, err := e.ensureTask(ctx, key)
 	if err != nil {
 		return "", err
 	}
@@ -337,10 +338,19 @@ func resolveNoProgress(override *time.Duration, wf *config.Workflow, log *slog.L
 	return d
 }
 
+// branchSafeKey is the one guard on a source key, applied where a task is first
+// created. Anything else is an error from the source: the caller logs it and
+// does not store the task. The issue- prefix on the id and branch stays, so a
+// GitHub task keeps the bytes it already has. Named debt.
+var branchSafeKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
 // ensureTask loads an existing task or creates a fresh one at the start state.
 // The bool return reports whether a new task was created.
-func (e *Engine) ensureTask(ctx context.Context, issue int) (*store.Task, bool, error) {
-	id := TaskID(issue)
+func (e *Engine) ensureTask(ctx context.Context, key string) (*store.Task, bool, error) {
+	if !branchSafeKey.MatchString(key) {
+		return nil, false, fmt.Errorf("source key %q is not branch-safe", key)
+	}
+	id := TaskID(key)
 	existing, err := e.store.GetTask(ctx, id)
 	if err == nil {
 		return existing, false, nil
@@ -350,9 +360,9 @@ func (e *Engine) ensureTask(ctx context.Context, issue int) (*store.Task, bool, 
 	}
 	task := &store.Task{
 		ID:               id,
-		Issue:            issue,
+		Key:              key,
 		Repo:             e.repo,
-		Branch:           branchName(issue),
+		Branch:           branchName(key),
 		CurrentState:     e.startState,
 		WorkflowSnapshot: string(e.workflowSource),
 	}
@@ -397,16 +407,16 @@ func (e *Engine) redrive(ctx context.Context, task *store.Task) (string, error) 
 		return task.CurrentState, fmt.Errorf("redrive %s: find open PR: %w", task.ID, err)
 	}
 	if pr != nil {
-		return task.CurrentState, fmt.Errorf("issue %d has open PR #%d on %s; close it and delete the remote branch %s, then enqueue again",
-			task.Issue, pr.Number, task.Branch, task.Branch)
+		return task.CurrentState, fmt.Errorf("issue %s has open PR #%d on %s; close it and delete the remote branch %s, then enqueue again",
+			task.Key, pr.Number, task.Branch, task.Branch)
 	}
 	exists, err := e.gh.RemoteBranchExists(ctx, e.repoDir, task.Branch)
 	if err != nil {
 		return task.CurrentState, fmt.Errorf("redrive %s: look up remote branch: %w", task.ID, err)
 	}
 	if exists {
-		return task.CurrentState, fmt.Errorf("issue %d still has remote branch %s from its earlier attempt; delete it, then enqueue again",
-			task.Issue, task.Branch)
+		return task.CurrentState, fmt.Errorf("issue %s still has remote branch %s from its earlier attempt; delete it, then enqueue again",
+			task.Key, task.Branch)
 	}
 	entry := e.startState
 	if e.wf.EntryState != nil {
@@ -1197,7 +1207,7 @@ func (e *Engine) agentTask(ctx context.Context, task *store.Task, st config.Stat
 func (e *Engine) writeTaskFile(ctx context.Context, task *store.Task) (string, error) {
 	issue, err := e.sourceItem(ctx, task)
 	if err != nil {
-		return "", fmt.Errorf("fetch source item %q: %w", sourceKey(task), err)
+		return "", fmt.Errorf("fetch source item %q: %w", task.Key, err)
 	}
 	path := filepath.Join(e.taskDir, "task-"+task.ID+".md")
 	body := fmt.Sprintf("# %s\n\n%s\n", issue.Title, issue.Body)
@@ -1394,13 +1404,10 @@ func (e *Engine) alert(ctx context.Context, task *store.Task, msg string) {
 	}); err != nil {
 		e.log.Warn("failed to record alert", "task", task.ID, "err", err)
 	}
-	e.notify(ctx, notify.Event{
-		TaskID: task.ID,
-		Issue:  task.Issue,
-		State:  task.CurrentState,
-		Kind:   "alert",
-		Detail: msg,
-	})
+	ev := eventFor(task)
+	ev.Kind = "alert"
+	ev.Detail = msg
+	e.notify(ctx, ev)
 }
 
 // notify forwards an out-of-band event, swallowing any delivery error: a
@@ -1418,12 +1425,8 @@ func (e *Engine) notifyTerminalAlert(ctx context.Context, task *store.Task) {
 	if !e.wf.States[task.CurrentState].Alert {
 		return
 	}
-	ev := notify.Event{
-		TaskID: task.ID,
-		Issue:  task.Issue,
-		State:  task.CurrentState,
-		Kind:   "escalated",
-	}
+	ev := eventFor(task)
+	ev.Kind = "escalated"
 	e.explain(ctx, task, &ev)
 	e.notify(ctx, ev)
 }
@@ -1585,8 +1588,18 @@ func (e *Engine) maybeCleanup(ctx context.Context, task *store.Task) {
 
 // --- small helpers ---
 
-func TaskID(issue int) string     { return fmt.Sprintf("issue-%d", issue) }
-func branchName(issue int) string { return fmt.Sprintf("agent/issue-%d", issue) }
+func TaskID(key string) string     { return "issue-" + key }
+func branchName(key string) string { return "agent/issue-" + key }
+
+// eventFor identifies a task on an out-of-band event. Issue is the deprecated
+// numeric alias, set only when LegacyIssue says the key is one.
+func eventFor(task *store.Task) notify.Event {
+	ev := notify.Event{TaskID: task.ID, Key: task.Key, State: task.CurrentState}
+	if n, ok := task.LegacyIssue(); ok {
+		ev.Issue = n
+	}
+	return ev
+}
 
 func prNum(t *store.Task) int {
 	if t.PRNumber == nil {

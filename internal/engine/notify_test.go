@@ -47,7 +47,7 @@ func TestRun_Escalated_NotifiesOnce(t *testing.T) {
 	e := newEngine(t, st, b, &fakeGH{}, 10*time.Millisecond)
 	e.notifier = rec
 
-	final, err := e.Run(context.Background(), 21)
+	final, err := e.Run(context.Background(), "21")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestRun_Escalated_NotifierErrorDoesNotFailDrive(t *testing.T) {
 	e := newEngine(t, st, b, &fakeGH{}, 10*time.Millisecond)
 	e.notifier = rec
 
-	final, err := e.Run(context.Background(), 22)
+	final, err := e.Run(context.Background(), "22")
 	if err != nil {
 		t.Fatalf("run must not fail when the notifier errors: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestRun_Blocked_NotifiesAlert(t *testing.T) {
 	e.goal = "pr_open"
 	e.notifier = rec
 
-	if _, err := e.Run(context.Background(), 23); err != nil {
+	if _, err := e.Run(context.Background(), "23"); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	got := rec.ofKind("alert")

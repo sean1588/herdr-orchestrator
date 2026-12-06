@@ -35,14 +35,14 @@ func TestRun_RedrivesStoppedTask(t *testing.T) {
 
 			pr := 42
 			if err := st.CreateTask(ctx, &store.Task{
-				ID: "issue-9", Issue: 9, Repo: "owner/repo", Branch: "agent/issue-9",
+				ID: "issue-9", Key: "9", Repo: "owner/repo", Branch: "agent/issue-9",
 				CurrentState: from, PaneID: "w0:p9", PaneSpawnState: "intake",
 				PRNumber: &pr, RetryCounts: map[string]int{"changes_requested": 2},
 			}); err != nil {
 				t.Fatal(err)
 			}
 
-			if _, err := e.Run(ctx, 9); err == nil {
+			if _, err := e.Run(ctx, "9"); err == nil {
 				t.Fatal("run: want the test's spawn error, got nil")
 			}
 
@@ -74,13 +74,13 @@ func TestRun_FinishedTaskIsNotRedriven(t *testing.T) {
 
 	pr := 42
 	if err := st.CreateTask(ctx, &store.Task{
-		ID: "issue-9", Issue: 9, Repo: "owner/repo", Branch: "agent/issue-9",
+		ID: "issue-9", Key: "9", Repo: "owner/repo", Branch: "agent/issue-9",
 		CurrentState: "merged", PRNumber: &pr,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	final, err := e.Run(ctx, 9)
+	final, err := e.Run(ctx, "9")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -112,14 +112,14 @@ func TestRun_RedriveRefusedWhileBranchHasOpenPR(t *testing.T) {
 
 			pr := 42
 			if err := st.CreateTask(ctx, &store.Task{
-				ID: "issue-9", Issue: 9, Repo: "owner/repo", Branch: "agent/issue-9",
+				ID: "issue-9", Key: "9", Repo: "owner/repo", Branch: "agent/issue-9",
 				CurrentState: from, PaneID: "w0:p9", PaneSpawnState: "implementing",
 				PRNumber: &pr, RetryCounts: map[string]int{"changes_requested": 2},
 			}); err != nil {
 				t.Fatal(err)
 			}
 
-			_, err := e.Run(ctx, 9)
+			_, err := e.Run(ctx, "9")
 			if err == nil || !strings.Contains(err.Error(), "#42") {
 				t.Fatalf("run: want an error naming PR #42, got %v", err)
 			}
@@ -162,14 +162,14 @@ func TestRun_RedriveRefusedWhileRemoteBranchExists(t *testing.T) {
 
 				pr := 42
 				if err := st.CreateTask(ctx, &store.Task{
-					ID: "issue-9", Issue: 9, Repo: "owner/repo", Branch: "agent/issue-9",
+					ID: "issue-9", Key: "9", Repo: "owner/repo", Branch: "agent/issue-9",
 					CurrentState: from, PaneID: "w0:p9", PaneSpawnState: "implementing",
 					PRNumber: &pr, RetryCounts: map[string]int{"changes_requested": 2},
 				}); err != nil {
 					t.Fatal(err)
 				}
 
-				_, err := e.Run(ctx, 9)
+				_, err := e.Run(ctx, "9")
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("run: want an error containing %q, got %v", tc.want, err)
 				}

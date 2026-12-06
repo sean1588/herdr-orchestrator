@@ -99,7 +99,7 @@ git worktrees; defaults to `<repo>/.orchestrator/worktrees`) and `--task-dir` (w
 context files are written; defaults to the system temp dir).
 
 Reconcile and resume in-flight tasks after a restart (crash recovery) — keys on
-the deterministic `agent/issue-<n>` branch and the durable task id, never the
+the deterministic `agent/issue-<key>` branch and the durable task id, never the
 volatile herdr pane id:
 
 ```sh
@@ -133,11 +133,13 @@ non-loopback address.
 | Tool | Args | Does |
 | --- | --- | --- |
 | `list_tasks` | — | list every task with its state, branch, PR, retries, and liveness |
-| `get_task` | `issue` | one task's current view |
-| `get_audit` | `issue` | a task's state-transition history |
-| `cancel_task` | `issue` | cancel the running drive; it settles to `cancelled` |
-| `enqueue_task` | `issue` | (re-)drive an issue by number: a cancelled or escalated task starts over; idempotent if running; refused if merged or closed |
-| `message_task` | `issue`, `text` | submit one line at a running agent's idle prompt (verified like the kickoff; never into a dialog) |
+| `get_task` | `key` | one task's current view |
+| `get_audit` | `key` | a task's state-transition history |
+| `cancel_task` | `key` | cancel the running drive; it settles to `cancelled` |
+| `enqueue_task` | `key` | (re-)drive a task by its source key: a cancelled or escalated task starts over; idempotent if running; refused if merged or closed |
+| `message_task` | `key`, `text` | submit one line at a running agent's idle prompt (verified like the kickoff; never into a dialog) |
+
+`key` is the opaque source key (`"42"` for GitHub issue 42). The integer argument `issue` is still accepted when `key` is absent, and task views and webhook payloads still emit `issue` for numeric keys. Both are deprecated.
 
 **Liveness.** State says *where* a task is; it cannot say whether it is *moving* —
 blocking doesn't change state, so an agent parked on a permission prompt looks
@@ -186,6 +188,9 @@ Smoke-test the endpoint with `curl`:
 ```sh
 curl -s 127.0.0.1:7777/mcp -d \
   '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}'
+
+curl -s 127.0.0.1:7777/mcp -d \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_task","arguments":{"key":"42"}}}'
 ```
 
 Whenever `--mcp-listen` is set, the same listener serves a read-only task dashboard at `http://<mcp-listen>/ui/`. The page polls `list_tasks` and opens a row into that task's `get_audit` history. It does not cancel, enqueue, or message.

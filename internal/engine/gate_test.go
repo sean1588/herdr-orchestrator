@@ -185,7 +185,7 @@ func TestRun_BlockedOnGate_ResumesWithoutHerdr(t *testing.T) {
 	task := seedAt(t, st, "blocked_on_gate", 42, nil)
 	seedBlockedEntry(t, st, task.ID, time.Unix(1000, 0).UTC())
 
-	final, err := e.Run(context.Background(), task.Issue)
+	final, err := e.Run(context.Background(), task.Key)
 	if err != nil {
 		t.Fatalf("Run: %v (a gate-wait resume must not depend on herdr)", err)
 	}

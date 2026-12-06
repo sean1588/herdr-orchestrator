@@ -278,7 +278,7 @@ func TestRun_DoneWithPR_ReachesPROpen(t *testing.T) {
 	e := newEngine(t, st, b, &fakeGH{pr: &github.PR{Number: 42, State: "OPEN"}}, 5*time.Second)
 	e.goal = "pr_open" // this test exercises only the implementing -> pr_open slice
 
-	final, err := e.Run(context.Background(), 7)
+	final, err := e.Run(context.Background(), "7")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -321,7 +321,7 @@ func TestRun_SpawnLaunchIsRoleLaunchVerbatim(t *testing.T) {
 	r.Launch = want
 	e.wf.Roles["implementer"] = r
 
-	if _, err := e.Run(context.Background(), 7); err != nil {
+	if _, err := e.Run(context.Background(), "7"); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if len(b.spawnLog) != 1 {
@@ -343,7 +343,7 @@ func TestRun_NewTask_RecordsWorkflowSnapshot(t *testing.T) {
 	e.goal = "pr_open"
 	e.workflowSource = []byte("SNAPSHOT-BYTES") // unexported test hook set directly
 
-	if _, err := e.Run(context.Background(), 7); err != nil {
+	if _, err := e.Run(context.Background(), "7"); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	got, _ := st.GetTask(context.Background(), "issue-7")
@@ -359,7 +359,7 @@ func TestRun_DoneWithoutPR_Escalates(t *testing.T) {
 	}}
 	e := newEngine(t, st, b, &fakeGH{pr: nil}, 5*time.Second) // "done but no artifact"
 
-	final, err := e.Run(context.Background(), 8)
+	final, err := e.Run(context.Background(), "8")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestRun_BlockedThenDone_AlertsAndContinues(t *testing.T) {
 	e := newEngine(t, st, b, &fakeGH{pr: &github.PR{Number: 5}}, 5*time.Second)
 	e.goal = "pr_open" // exercises the implementing slice (blocked alert + done)
 
-	final, err := e.Run(context.Background(), 11)
+	final, err := e.Run(context.Background(), "11")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestRun_Timeout_Escalates(t *testing.T) {
 	b := &fakeBackend{pane: "w1:p1"} // no events: the agent never settles
 	e := newEngine(t, st, b, &fakeGH{}, 10*time.Millisecond)
 
-	final, err := e.Run(context.Background(), 12)
+	final, err := e.Run(context.Background(), "12")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -433,7 +433,7 @@ func TestRun_ImplementingTimeout_AuditAnchored_EscalatesPastDeadline(t *testing.
 	st := newStore(t)
 	ctx := context.Background()
 	entry := time.Unix(1000, 0).UTC()
-	task := &store.Task{ID: "issue-7", Issue: 7, Branch: "agent/issue-7", CurrentState: "implementing"}
+	task := &store.Task{ID: "issue-7", Key: "7", Branch: "agent/issue-7", CurrentState: "implementing"}
 	if err := st.CreateTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestSpawn_ResolveErrorDoesNotDestructivelyRespawn(t *testing.T) {
 	st := newStore(t)
 	ctx := context.Background()
 	if err := st.CreateTask(ctx, &store.Task{
-		ID: "issue-5", Issue: 5, Branch: "agent/issue-5",
+		ID: "issue-5", Key: "5", Branch: "agent/issue-5",
 		CurrentState: "implementing", PaneID: "live:p1", PaneSpawnState: "implementing",
 	}); err != nil {
 		t.Fatal(err)
@@ -488,7 +488,7 @@ func TestReconcile_ResolveErrorPropagatesAndKeepsPane(t *testing.T) {
 	st := newStore(t)
 	ctx := context.Background()
 	if err := st.CreateTask(ctx, &store.Task{
-		ID: "issue-6", Issue: 6, Branch: "agent/issue-6",
+		ID: "issue-6", Key: "6", Branch: "agent/issue-6",
 		CurrentState: "implementing", PaneID: "live:p1",
 	}); err != nil {
 		t.Fatal(err)
@@ -510,7 +510,7 @@ func TestRecover_ImplementingWithPR_ReconcilesToPROpen(t *testing.T) {
 	ctx := context.Background()
 	// Seed an in-flight task as if the daemon crashed mid-implementing.
 	if err := st.CreateTask(ctx, &store.Task{
-		ID: "issue-9", Issue: 9, Repo: "owner/repo",
+		ID: "issue-9", Key: "9", Repo: "owner/repo",
 		Branch: "agent/issue-9", CurrentState: "implementing", PaneID: "stale:p1",
 	}); err != nil {
 		t.Fatal(err)
@@ -538,5 +538,36 @@ func TestRecover_ImplementingWithPR_ReconcilesToPROpen(t *testing.T) {
 	}
 	if !hasAudit(auditFor(t, st, "issue-9"), "implementing", "pr_open", "reconcile", "pass") {
 		t.Errorf("missing reconcile audit")
+	}
+}
+
+func TestTaskIDAndBranchName(t *testing.T) {
+	for _, tc := range []struct {
+		key, id, branch string
+	}{
+		{"117", "issue-117", "agent/issue-117"},
+		{"PROJ-12", "issue-PROJ-12", "agent/issue-PROJ-12"},
+	} {
+		if got := TaskID(tc.key); got != tc.id {
+			t.Errorf("TaskID(%q) = %q, want %q", tc.key, got, tc.id)
+		}
+		if got := branchName(tc.key); got != tc.branch {
+			t.Errorf("branchName(%q) = %q, want %q", tc.key, got, tc.branch)
+		}
+	}
+}
+
+func TestRun_RejectsUnsafeKey(t *testing.T) {
+	st := newStore(t)
+	e := newEngine(t, st, &fakeBackend{}, &fakeGH{}, time.Second)
+	if _, err := e.Run(context.Background(), "not a key"); err == nil {
+		t.Fatal("Run accepted a key that is not branch-safe")
+	}
+	tasks, err := st.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 0 {
+		t.Fatalf("unsafe key created a task: %+v", tasks)
 	}
 }

@@ -41,7 +41,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -440,7 +439,7 @@ func cmdRun(args []string) int {
 	}
 	defer w.store.Close()
 
-	final, err := w.eng.Run(ctx, *issue)
+	final, err := w.eng.Run(ctx, fmt.Sprintf("%d", *issue))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "run issue %d: %v\n", *issue, err)
 		return 1
@@ -573,40 +572,23 @@ func cmdDaemon(args []string) int {
 		"no_progress_timeout", noProgress, "no_progress_enabled", noProgress > 0)
 
 	sched := &scheduler.Scheduler{
-		List: func(ctx context.Context) ([]int, error) {
-			keys, err := w.source.List(ctx, source.Selector{"label": label})
-			if err != nil {
-				return nil, err
-			}
-			// Numeric keys are retained for MCP issue arguments; remove this hop
-			// when the daemon and MCP accept opaque source keys.
-			numbers := make([]int, len(keys))
-			for i, key := range keys {
-				n, err := strconv.Atoi(key)
-				if err != nil {
-					return nil, fmt.Errorf("parse source key %q for numeric MCP: %w", key, err)
-				}
-				if n <= 0 {
-					return nil, fmt.Errorf("source key %q must be positive", key)
-				}
-				numbers[i] = n
-			}
-			return numbers, nil
+		List: func(ctx context.Context) ([]string, error) {
+			return w.source.List(ctx, source.Selector{"label": label})
 		},
 		Disposition: dc.disposition,
-		RunTask: func(ctx context.Context, issue int) error {
-			_, err := w.eng.Run(ctx, issue)
+		RunTask: func(ctx context.Context, key string) error {
+			_, err := w.eng.Run(ctx, key)
 			return err
 		},
-		SeedFrom: func(ctx context.Context) ([]int, error) {
+		SeedFrom: func(ctx context.Context) ([]string, error) {
 			tasks, err := w.store.List(ctx)
 			if err != nil {
 				return nil, err
 			}
-			var out []int
+			var out []string
 			for _, tk := range tasks {
 				if !settled[tk.CurrentState] {
-					out = append(out, tk.Issue)
+					out = append(out, tk.Key)
 				}
 			}
 			return out, nil
@@ -729,8 +711,8 @@ type doneChecker struct {
 // best-effort — a failure is logged and the disposition stands, so the worker
 // pool is never wedged; the still-labelled issue is simply retried next poll, and
 // RemoveLabel is idempotent.
-func (d doneChecker) disposition(ctx context.Context, issue int) (scheduler.Disposition, error) {
-	tk, err := d.store.GetTask(ctx, engine.TaskID(issue))
+func (d doneChecker) disposition(ctx context.Context, key string) (scheduler.Disposition, error) {
+	tk, err := d.store.GetTask(ctx, engine.TaskID(key))
 	if errors.Is(err, store.ErrNotFound) {
 		return scheduler.Open, nil
 	}
@@ -740,8 +722,8 @@ func (d doneChecker) disposition(ctx context.Context, issue int) (scheduler.Disp
 	if !d.settled[tk.CurrentState] {
 		return scheduler.Open, nil
 	}
-	if err := d.source.Acknowledge(ctx, strconv.Itoa(issue), source.Selector{"label": d.label}); err != nil {
-		d.log.Warn("remove source label failed", "issue", issue, "label", d.label, "err", err)
+	if err := d.source.Acknowledge(ctx, key, source.Selector{"label": d.label}); err != nil {
+		d.log.Warn("remove source label failed", "key", key, "label", d.label, "err", err)
 	}
 	if engine.IsStopped(d.wf, tk.CurrentState) {
 		return scheduler.Stopped, nil

@@ -16,7 +16,7 @@ var errTestCause = errors.New("test operator cancel")
 func TestControlCancel(t *testing.T) {
 	started := make(chan int, 1)
 	gotCause := make(chan error, 1)
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		Workers:  1,
 		Interval: time.Hour, // don't poll during the test
 		List:     func(ctx context.Context) ([]int, error) { return nil, nil },
@@ -58,7 +58,7 @@ func TestControlCancel(t *testing.T) {
 
 // Cancel of an issue with no active drive errors (nothing to cancel).
 func TestControlCancelNotRunning(t *testing.T) {
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		Workers:  1,
 		Interval: time.Hour,
 		List:     func(ctx context.Context) ([]int, error) { return nil, nil },
@@ -79,7 +79,7 @@ func TestControlCancelNotRunning(t *testing.T) {
 // Enqueue drives a fresh issue exactly once through the command seam.
 func TestControlEnqueue(t *testing.T) {
 	ran := make(chan int, 4)
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		Workers:  1,
 		Interval: time.Hour,
 		List:     func(ctx context.Context) ([]int, error) { return nil, nil },
@@ -112,7 +112,7 @@ func TestControlEnqueue(t *testing.T) {
 // finished), rather than a false "enqueued".
 func TestControlEnqueueFinishedRefused(t *testing.T) {
 	var ran int32
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		Workers:     1,
 		Interval:    time.Hour,
 		List:        func(ctx context.Context) ([]int, error) { return nil, nil },
@@ -138,7 +138,7 @@ func TestControlEnqueueFinishedRefused(t *testing.T) {
 // sticks, but an operator's explicit enqueue re-drives it.
 func TestControlEnqueueStoppedRedrives(t *testing.T) {
 	ran := make(chan int, 4)
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		Workers:     1,
 		Interval:    5 * time.Millisecond, // poll repeatedly: the poller must still skip it
 		List:        func(ctx context.Context) ([]int, error) { return []int{7}, nil },
@@ -179,7 +179,7 @@ func TestControlEnqueueStoppedRedrives(t *testing.T) {
 func TestControlCancelIsolation(t *testing.T) {
 	started := make(chan int, 2)
 	cancelled := make(chan int, 2)
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		Workers:  2,
 		Interval: time.Hour,
 		List:     func(ctx context.Context) ([]int, error) { return nil, nil },
@@ -231,7 +231,7 @@ func TestControlCancelIsolation(t *testing.T) {
 
 // Control methods error when EnableControl was never called.
 func TestControlDisabled(t *testing.T) {
-	s := &Scheduler{}
+	s := &SchedulerOf[int]{}
 	if err := s.Cancel(context.Background(), 1); err == nil {
 		t.Fatal("Cancel without EnableControl should error")
 	}

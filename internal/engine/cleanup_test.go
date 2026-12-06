@@ -13,7 +13,7 @@ import (
 
 func newIntakeTask(t *testing.T, st *store.Store) *store.Task {
 	t.Helper()
-	task := &store.Task{ID: "issue-9", Issue: 9, Branch: "agent/issue-9", CurrentState: "intake"}
+	task := &store.Task{ID: "issue-9", Key: "9", Branch: "agent/issue-9", CurrentState: "intake"}
 	if err := st.CreateTask(context.Background(), task); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestDrive_GoalHalt_DoesNotClean(t *testing.T) {
 	e := newEngine(t, st, b, &fakeGH{pr: &github.PR{Number: 42, State: "OPEN"}}, 5*time.Second)
 	e.goal = "pr_open"
 
-	if _, err := e.Run(context.Background(), 7); err != nil {
+	if _, err := e.Run(context.Background(), "7"); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if len(b.cleanups) != 0 {

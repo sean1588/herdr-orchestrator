@@ -32,7 +32,12 @@ var defaultClient = &http.Client{Timeout: 10 * time.Second}
 // read — work the daemon can do once, correctly, for free.
 type Event struct {
 	TaskID string
-	Issue  int
+	Key    string `json:"key"`
+
+	// Issue is the deprecated numeric alias of Key, set only when Key is a
+	// canonical positive decimal integer. Omitted otherwise.
+	Issue int `json:"issue,omitempty"`
+
 	State  string // the task's current state
 	Kind   string // "alert" | "escalated"
 	Detail string // e.g. the alert message

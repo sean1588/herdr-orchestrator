@@ -43,13 +43,13 @@ type fakeController struct {
 	calls      []string
 }
 
-func (f *fakeController) Enqueue(_ context.Context, issue int) error {
-	f.calls = append(f.calls, fmt.Sprintf("enqueue:%d", issue))
+func (f *fakeController) Enqueue(_ context.Context, key string) error {
+	f.calls = append(f.calls, "enqueue:"+key)
 	return f.enqueueErr
 }
 
-func (f *fakeController) Cancel(_ context.Context, issue int) error {
-	f.calls = append(f.calls, fmt.Sprintf("cancel:%d", issue))
+func (f *fakeController) Cancel(_ context.Context, key string) error {
+	f.calls = append(f.calls, "cancel:"+key)
 	return f.cancelErr
 }
 
@@ -57,7 +57,7 @@ func newTestHandler(r Reader, c Controller) *handler {
 	return &handler{
 		reader: r,
 		ctrl:   c,
-		taskID: func(i int) string { return fmt.Sprintf("issue-%d", i) },
+		taskID: func(key string) string { return "issue-" + key },
 		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }

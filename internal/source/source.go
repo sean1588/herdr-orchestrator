@@ -1,7 +1,7 @@
 // Package source defines the work-intake boundary, independent of code hosting.
 // Sources are bound to an external collection and must support concurrent calls
-// with context cancellation. Item keys are opaque to the interface; the current
-// daemon maps its numeric issue IDs at the boundary. Completion means successful
+// with context cancellation. Item keys are opaque strings; the daemon stores
+// them verbatim past this boundary. Completion means successful
 // implementation, while acknowledgement only removes settled work from discovery.
 // Adapters must make both mutations idempotent. Selectors are read-only workflow
 // data and may come from a task's pinned configuration during recovery.

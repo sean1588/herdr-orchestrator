@@ -14,6 +14,14 @@ func TestEmbeddedPageLoadsNothing(t *testing.T) {
 	if !strings.Contains(text, "list_tasks") {
 		t.Fatal("embedded index.html is not the dashboard")
 	}
+	// taskRow sets data-key. A data-issue lookup matches nothing, so a focused
+	// row loses focus on every poll.
+	if !strings.Contains(text, `tr[data-key="`) {
+		t.Error("index.html does not restore focus via data-key")
+	}
+	if strings.Contains(text, "data-issue") {
+		t.Error("index.html still looks up data-issue")
+	}
 	forbidden := []string{
 		`src="http`,
 		`src='http`,

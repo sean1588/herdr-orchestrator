@@ -5,13 +5,14 @@ package store
 
 import (
 	"errors"
+	"strconv"
 	"time"
 )
 
 // Task is the persisted state of one unit of work flowing through the workflow.
 type Task struct {
-	ID           string // deterministic, e.g. "issue-5"
-	Issue        int    // source issue number
+	ID           string // deterministic, e.g. "issue-5" or "issue-PROJ-12"
+	Key          string // opaque source key, preserved verbatim ("117", "PROJ-12")
 	Repo         string // e.g. "sean1588/minicode"
 	Branch       string // deterministic, e.g. "agent/issue-5"
 	CurrentState string // workflow state name, e.g. "implementing"
@@ -63,3 +64,22 @@ type AuditEntry struct {
 
 // ErrNotFound is returned when a task id has no row.
 var ErrNotFound = errors.New("store: task not found")
+
+// LegacyIssue reports Key as a number when it is a canonical positive decimal
+// integer ("117", not "0117", not "PROJ-12"). It is the single definition of
+// "this key is also an old-style issue number".
+func (t Task) LegacyIssue() (int, bool) {
+	if t.Key == "" || t.Key[0] < '1' || t.Key[0] > '9' {
+		return 0, false
+	}
+	for _, c := range t.Key[1:] {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(t.Key)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}

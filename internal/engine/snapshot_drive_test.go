@@ -16,7 +16,7 @@ func seedWithSnapshot(t *testing.T, st *store.Store, state string, pr int, snaps
 	t.Helper()
 	n := pr
 	task := &store.Task{
-		ID: "issue-5", Issue: 5, Branch: "agent/issue-5",
+		ID: "issue-5", Key: "5", Branch: "agent/issue-5",
 		CurrentState: state, PRNumber: &n, WorkflowSnapshot: snapshot,
 	}
 	if err := st.CreateTask(context.Background(), task); err != nil {
@@ -49,7 +49,7 @@ func TestRun_HonorsSnapshotDryRun_OverEditedConfig(t *testing.T) {
 	dryRunOff := false
 	e.wf.Policies.DryRun = &dryRunOff
 
-	final, err := e.Run(context.Background(), 5)
+	final, err := e.Run(context.Background(), "5")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestRun_EmptySnapshot_FallsBackToCurrentConfig(t *testing.T) {
 	dryRunOff := false
 	e.wf.Policies.DryRun = &dryRunOff
 
-	final, err := e.Run(context.Background(), 5)
+	final, err := e.Run(context.Background(), "5")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestRun_InvalidSnapshot_FailsClosed(t *testing.T) {
 
 	seedWithSnapshot(t, st, "merging", 42, "not: a: valid: workflow")
 
-	_, err := e.Run(context.Background(), 5)
+	_, err := e.Run(context.Background(), "5")
 	if err == nil {
 		t.Fatal("expected an error for an unparseable snapshot, got nil")
 	}

@@ -396,7 +396,7 @@ function render() {
   document.getElementById("active-count").textContent = "(" + parts.active.length + ")";
   document.getElementById("settled-count").textContent = "(" + parts.settled.length + ")";
   if (focus) {
-    var again = document.querySelector('tr[data-issue="' + focus + '"]');
+    var again = document.querySelector('tr[data-key="' + focus + '"]');
     if (again) again.focus();
   }
 }

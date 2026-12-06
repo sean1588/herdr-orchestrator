@@ -123,3 +123,55 @@ gh issue edit <n> -R <owner>/<name> --add-label agent-ready
 
 Then follow the `operate-orchestrator` skill. If the daemon is not running,
 that is a setup problem: go back to `setup-orchestrator` step 9.
+
+## When the run uses a local backlog
+
+When the run's `pipeline.yaml` source `type` is `local_backlog`, the plan,
+the issue shape, the one-session rule, and the stop before queueing above are
+unchanged. The mechanical steps are create, sequence, show, and queue. They
+replace `gh issue create`, `--add-blocked-by`, the issue list, and
+`--add-label`. The run directory is the one `setup-orchestrator` recorded
+in `run.env`. Follow the sections above when the source `type` is
+`github_issues`.
+
+The daemon is the only writer of `held` and `done`.
+
+- `draft` — not queued
+- `ready` — queued
+- `held` — stopped without being completed
+- `done` — completed
+
+The key is a short lowercase hyphenated slug matching `^[a-z0-9][a-z0-9-]*$`.
+
+**Create.** Write `<run-dir>/backlog/<key>.md` with front matter `title`,
+`status: draft`, and `depends_on`, followed by the same Problem / Fix /
+Acceptance criteria body. The front matter uses exactly the fields `title`,
+`status`, and `depends_on`. A task with nothing ahead of it has
+`depends_on: []`.
+
+```
+---
+title: Ship the login form
+status: draft
+depends_on: [user-model]
+---
+
+## Problem
+...
+
+## Fix
+...
+
+## Acceptance criteria
+...
+```
+
+**Sequence.** `depends_on: [<key>, …]` in the dependent file's front matter,
+for the same two reasons an edge exists today.
+
+**Show.** List the files in run order with what each waits on: `<key> title —
+waits on <key>, …` (or `ready`).
+
+**Queue.** On the user's yes, change `status: draft` to `status: ready` in
+every file of the set. Then follow the `operate-orchestrator` skill, as in
+section 5. Until that yes, leave every file `draft`.

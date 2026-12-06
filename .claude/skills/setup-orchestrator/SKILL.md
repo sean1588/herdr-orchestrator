@@ -3,7 +3,7 @@ name: setup-orchestrator
 description: >-
   Install and configure herdr-orchestrator for a target GitHub repo and start
   its daemon: prerequisites (herdr, gh, the agent CLI), the orchestratord
-  binary, the run directory, the source label, the one auto-merge question,
+  binary, the run directory, the source and auto-merge questions,
   doctor until green, daemon in its own herdr pane, MCP registered. Idempotent —
   checks before it changes anything. Use when asked to set up, install, or
   configure the orchestrator, and as step 1 of /start.
@@ -27,8 +27,8 @@ registered, and a short summary of where everything lives.
 - **Say what you install before you install it**, in one line, then do it.
   Nothing here needs `sudo`; everything goes under `~/.local/bin` or the Go
   bin dir.
-- **The one question with a real trade-off is auto-merge** (step 7). Ask it in
-  outcomes, never in flag names.
+- **The questions with a real trade-off are where tasks come from** (step 6)
+  **and auto-merge** (step 7). Ask each in outcomes, never in flag names.
 
 Paths used below. `<clone>` is this repo's checkout (you are in it).
 `<name>` is the target repo's name. `<run-dir>` is the run directory: if
@@ -164,6 +164,19 @@ than open the agent:
 ```bash
 ls <run-dir>/pipeline.yaml   # exists → skip init
 orchestratord init --repo <owner>/<name> --dir <run-dir>
+```
+
+When `pipeline.yaml` already existed, do not ask: its `sources` type is the
+choice. Follow that path below. Leave an existing GitHub-issues run on
+`github_issues`.
+
+After `init`, ask once, in outcomes, in these words:
+
+> Should tasks come from **GitHub issues** on the repo, or from **files in the run directory** that you and I write together?
+
+**GitHub issues.** Today's step, unchanged:
+
+```bash
 gh label list -R <owner>/<name> --json name --jq '.[].name' | grep -qx agent-ready \
   || gh label create agent-ready -R <owner>/<name> --description "Queued for the orchestrator"
 orchestratord validate <run-dir>/pipeline.yaml
@@ -172,6 +185,29 @@ orchestratord validate <run-dir>/pipeline.yaml
 `init` writes `pipeline.yaml` and `prompts/`. If the agent from step 3 is not
 Claude Code, set every `roles.*.launch` in `pipeline.yaml` to its `launch` line
 and re-run `validate`. Edit nothing else yet.
+
+**Files in the run directory.** Replace the scaffolded `sources:` entry with
+a `local_backlog` entry. When the entry is already `local_backlog`, leave it.
+
+```yaml
+sources:
+  - id: backlog
+    type: local_backlog
+    path: backlog
+    repo: <owner>/<name>
+    emits_to: intake
+```
+
+```bash
+mkdir -p <run-dir>/backlog
+```
+
+Skip the label creation. If the agent from step 3 is not Claude Code, set
+every `roles.*.launch` in `pipeline.yaml` to its `launch` line. Run
+`orchestratord validate <run-dir>/pipeline.yaml`.
+
+Carry the choice to step 9 as `SOURCE=github_issues` or
+`SOURCE=local_backlog`.
 
 ## 7. The auto-merge question
 
@@ -243,8 +279,10 @@ claude mcp add --transport http orchestrator http://127.0.0.1:<port>/mcp
 
 Write `<run-dir>/run.env` with `REPO=<owner>/<name>`,
 `REPO_DIR=<repo-dir>`, `BASE=<base>`, `PORT=<port>`, `PANE=$PANE`,
-`DRY_RUN=<true|false>`, and `PERMISSIONS_ADDED=<yes|no>`, so the other skills
-and a later session can find the run without asking.
+`DRY_RUN=<true|false>`, `SOURCE=github_issues|local_backlog`, and
+`PERMISSIONS_ADDED=<yes|no>`, so the other skills
+and a later session can find the run without asking. When the run already
+existed, set `SOURCE` from the source `type` in `pipeline.yaml`.
 
 ## 10. Hand back
 

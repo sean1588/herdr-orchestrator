@@ -93,10 +93,11 @@ No `run.env` means the daemon is not set up: say so and point at
 `setup-orchestrator`. Do not start a daemon from this skill.
 
 Then read that run directory's `pipeline.yaml` so you know its
-**state timeouts** and **source label** — you need them to diagnose. The daemon
-also needs a herdr server reachable from this session (`herdr status`), an
-authenticated `gh`, and (for unattended agent runs) the permission setup
-`setup-orchestrator` step 8 describes.
+**state timeouts** and **source type** (`github_issues` or `local_backlog`;
+a `github_issues` source also has the **source label**) — you need them to
+diagnose. The daemon also needs a herdr server reachable from this session
+(`herdr status`), an authenticated `gh`, and (for unattended agent runs) the
+permission setup `setup-orchestrator` step 8 describes.
 
 If the MCP tools aren't available in this session (setup registers them for the
 *next* session), fall back to `curl`:
@@ -244,6 +245,18 @@ transition's `from → to (trigger/result)`:
 
 Read the run's `pipeline.yaml` for the actual timeout values and the source label; use
 them, don't guess.
+
+For a `local_backlog` source the queue is the files with `status: ready`. A
+settled task's file reads `held` or `done`. A `ready` file the daemon is not
+picking up is waiting on a `depends_on` that is not `done` (the daemon log
+names it) or does not parse (the log warns with the reason).
+
+Changing a `held` file to `ready` does not re-run the task: the daemon's own
+record still has it settled, so the next poll acknowledges it again and the
+file returns to `held` (`doneChecker.disposition` in `cmd/orchestratord/main.go`,
+the same thing that happens when an escalated GitHub issue is re-labeled).
+The way back is unchanged: a human fixes the cause and calls `enqueue_task`.
+`enqueue_task` is what re-runs it.
 
 ## Running the loop
 

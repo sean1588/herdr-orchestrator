@@ -105,17 +105,23 @@ func decisionForState(st config.State) string {
 	return ""
 }
 
-// reviewerTask builds the reviewer's context file (the decision rubric + a PR
-// pointer) and a single-line kickoff instructing it to write the verdict file.
-func (e *Engine) reviewerTask(task *store.Task, decisionName string) (taskFile, kickoff string, err error) {
+// reviewerTask builds the reviewer's context file (the decision rubric, a PR
+// pointer, and the task title and body) and a single-line kickoff instructing
+// it to write the verdict file. The task text comes from the source, the same
+// way triageTask gets it, so review does not depend on `gh issue view`.
+func (e *Engine) reviewerTask(ctx context.Context, task *store.Task, decisionName string) (taskFile, kickoff string, err error) {
 	d := e.wf.Decisions[decisionName]
 	rubric, err := e.readRubric(d.Impl.Rubric)
 	if err != nil {
 		return "", "", fmt.Errorf("decision %q: %w", decisionName, err)
 	}
+	item, err := e.sourceItem(ctx, task)
+	if err != nil {
+		return "", "", fmt.Errorf("review: fetch source item %q: %w", task.Key, err)
+	}
 	path := filepath.Join(e.taskDir, "review-task-"+task.ID+".md")
-	body := fmt.Sprintf("%s\n\n## PR under review\n\nPR #%d on branch %s. Read the changes with `gh pr diff %d`.\n",
-		rubric, prNum(task), task.Branch, prNum(task))
+	body := fmt.Sprintf("%s\n\n## PR under review\n\nPR #%d on branch %s. Read the changes with `gh pr diff %d`.\n\n## Task under review\n\n# %s\n\n%s\n",
+		rubric, prNum(task), task.Branch, prNum(task), item.Title, item.Body)
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		return "", "", fmt.Errorf("write review task file: %w", err)
 	}

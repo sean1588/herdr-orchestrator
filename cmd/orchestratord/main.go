@@ -313,6 +313,7 @@ type wired struct {
 	store   *store.Store
 	backend exec.ExecutionBackend
 	source  source.Source
+	kind    sourceKind
 	wf      *config.Workflow
 	repoDir string
 }
@@ -379,7 +380,13 @@ func (cf commonFlags) wire(ctx context.Context) (*wired, error) {
 	// a PAT lacking checks:read 403s the check-runs API and breaks the ci_green gate.
 	// The exec backend keeps the full env (agent launches may need it).
 	gh := github.New(proc.WithTimeout(proc.NewScrubbed("GITHUB_TOKEN", "GH_TOKEN"), cf.commandTimeout))
-	issues := github.IssueSource{Client: gh, RepoDir: absRepo, Log: slog.Default()}
+	kind, err := kindOf(wf)
+	if err != nil {
+		return nil, err
+	}
+	issues := kind.build(sourceBuild{
+		wf: wf, configDir: filepath.Dir(cf.config), repoDir: absRepo, gh: gh, log: slog.Default(),
+	})
 	eng := engine.New(engine.Config{
 		Workflow:       wf,
 		WorkflowSource: raw,
@@ -396,7 +403,7 @@ func (cf commonFlags) wire(ctx context.Context) (*wired, error) {
 		PaneClassifier: classifier,
 		StartState:     start,
 	})
-	return &wired{eng: eng, store: st, backend: backend, source: issues, wf: wf, repoDir: absRepo}, nil
+	return &wired{eng: eng, store: st, backend: backend, source: issues, kind: kind, wf: wf, repoDir: absRepo}, nil
 }
 
 // paneClassifierFor builds the --pane-classifier classifier. Empty is nil — the
@@ -523,11 +530,13 @@ func cmdDaemon(args []string) int {
 	}
 	defer w.store.Close()
 
-	label, err := sourceLabel(w.wf)
-	if err != nil {
+	if err := w.kind.discoverable(sourceBuild{
+		wf: w.wf, configDir: filepath.Dir(cf.config), repoDir: w.repoDir, log: slog.Default(),
+	}); err != nil {
 		fmt.Fprintf(os.Stderr, "daemon: %v\n", err)
 		return 2
 	}
+	sel := source.Selector(w.wf.SourceSelect())
 	settled := settledStates(w.wf)
 	workers := w.wf.Policies.MaxConcurrentTasks
 	if workers < 1 {
@@ -553,7 +562,7 @@ func cmdDaemon(args []string) int {
 		}
 	}
 
-	dc := doneChecker{source: w.source, store: w.store, wf: w.wf, settled: settled, label: label, log: slog.Default()}
+	dc := doneChecker{source: w.source, store: w.store, wf: w.wf, settled: settled, selector: sel, log: slog.Default()}
 
 	// The per-drive ceiling is enforced by the scheduler's reaper, outside the
 	// drive goroutine — the only place that can still act when a drive is wedged.
@@ -573,7 +582,7 @@ func cmdDaemon(args []string) int {
 
 	sched := &scheduler.Scheduler{
 		List: func(ctx context.Context) ([]string, error) {
-			return w.source.List(ctx, source.Selector{"label": label})
+			return w.source.List(ctx, sel)
 		},
 		Disposition: dc.disposition,
 		RunTask: func(ctx context.Context, key string) error {
@@ -613,6 +622,7 @@ func cmdDaemon(args []string) int {
 		}
 		srv := mcp.New(w.store, sched, engine.TaskID, slog.Default()).
 			WithDeadlines(deadlinesFor(w.wf)).
+			WithIssueURL(w.kind.itemURL).
 			WithMessaging(w.backend, w.store, settled).
 			WithUI(ui.Handler())
 		go func() {
@@ -623,7 +633,7 @@ func cmdDaemon(args []string) int {
 		slog.Info("mcp control server listening", "addr", *mcpListen)
 	}
 
-	slog.Info("daemon starting", "label", label, "workers", workers, "poll", pollInterval.String())
+	slog.Info("daemon starting", "label", w.wf.SourceLabel(), "workers", workers, "poll", pollInterval.String())
 	if err := sched.Serve(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "daemon: %v\n", err)
 		return 1
@@ -694,12 +704,12 @@ func settledStates(wf *config.Workflow) map[string]bool {
 // drains the source label so the poller stops re-listing it. It groups the
 // poll-time dependencies so the scheduler callback stays a plain (ctx, issue) func.
 type doneChecker struct {
-	source  source.Source
-	store   *store.Store
-	wf      *config.Workflow
-	settled map[string]bool
-	label   string
-	log     *slog.Logger
+	source   source.Source
+	store    *store.Store
+	wf       *config.Workflow
+	settled  map[string]bool
+	selector source.Selector
+	log      *slog.Logger
 }
 
 // disposition reports where the issue's task stands. A missing task is Open (it
@@ -722,8 +732,8 @@ func (d doneChecker) disposition(ctx context.Context, key string) (scheduler.Dis
 	if !d.settled[tk.CurrentState] {
 		return scheduler.Open, nil
 	}
-	if err := d.source.Acknowledge(ctx, key, source.Selector{"label": d.label}); err != nil {
-		d.log.Warn("remove source label failed", "key", key, "label", d.label, "err", err)
+	if err := d.source.Acknowledge(ctx, key, d.selector); err != nil {
+		d.log.Warn("remove source label failed", "key", key, "label", d.selector["label"], "err", err)
 	}
 	if engine.IsStopped(d.wf, tk.CurrentState) {
 		return scheduler.Stopped, nil
@@ -746,15 +756,15 @@ func reportConfigErr(err error) int {
 	return 1
 }
 
-// repoSlug returns the owner/name of the first github_issues source, recorded on
-// tasks for reference (Phase 1 PR detection uses the local repo dir + branch).
+// repoSlug returns the owner/name of the first source, whatever its type,
+// recorded on tasks for reference (PR detection uses the local repo dir + branch).
+// Named debt: the code repo's slug is carried on the source entry; a top-level
+// field would be the right home, but that changes every existing config.
 func repoSlug(wf *config.Workflow) string {
-	for _, s := range wf.Sources {
-		if s.Type == "github_issues" && s.Repo != "" {
-			return s.Repo
-		}
+	if len(wf.Sources) == 0 {
+		return ""
 	}
-	return ""
+	return wf.Sources[0].Repo
 }
 
 // deadlinesFor reports the bounds a task sitting in a given state is racing, so

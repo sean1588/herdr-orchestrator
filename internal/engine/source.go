@@ -23,7 +23,7 @@ func (e *Engine) sourceItem(ctx context.Context, task *store.Task) (*source.Item
 }
 
 func (e *Engine) acknowledge(ctx context.Context, task *store.Task) error {
-	return e.source.Acknowledge(ctx, task.Key, source.Selector{"label": e.wf.SourceLabel()})
+	return e.source.Acknowledge(ctx, task.Key, e.wf.SourceSelect())
 }
 
 func (e *Engine) completeSource(ctx context.Context, task *store.Task, comment string) error {

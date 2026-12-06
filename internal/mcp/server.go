@@ -39,6 +39,14 @@ func (s *Server) WithDeadlines(d Deadlines) *Server {
 	return s
 }
 
+// WithIssueURL wires the reporter that tells the task view where a key links.
+// Optional and chainable: without it, or when it returns "", the view omits
+// issue_url and the dashboard shows the key as plain text.
+func (s *Server) WithIssueURL(u IssueURL) *Server {
+	s.h.issueURL = u
+	return s
+}
+
 // WithMessaging wires message_task: the backend that delivers the text, the
 // audit trail that records it, and the settled states (no live drive to talk
 // to) it refuses. Optional and chainable: without it message_task is a tool

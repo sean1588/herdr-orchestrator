@@ -45,7 +45,10 @@ type handler struct {
 	// deadlines reports the bounds a task in a given state is racing; nil => the
 	// task view simply omits them. now is injectable so age fields are testable.
 	deadlines Deadlines
-	now       func() time.Time
+	// issueURL reports where a task's key links. Nil, or a result of "", omits
+	// the field so the dashboard shows the key as plain text.
+	issueURL IssueURL
+	now      func() time.Time
 	// message_task's dependencies; nil messenger => the tool reports itself
 	// unavailable. settled is the set of states a message must never reach.
 	messenger Messenger

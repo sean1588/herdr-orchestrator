@@ -522,6 +522,53 @@ states:
 	}
 }
 
+const localBacklogWorkflow = `
+version: 0
+name: local
+entry_state: intake
+sources:
+  - id: backlog
+    type: local_backlog
+    path: backlog
+    repo: owner/name
+    emits_to: intake
+states:
+  intake:
+    transitions:
+      - when: { event: scheduled }
+        to: done
+  done: { terminal: success }
+`
+
+// A local_backlog source is a valid workflow. The same entry without path is
+// rejected by the schema, and the error names the missing field.
+func TestLoad_LocalBacklogSource(t *testing.T) {
+	wf, _, err := mustParse(t, localBacklogWorkflow)
+	if err != nil {
+		t.Fatalf("local_backlog workflow: %v", err)
+	}
+	got := wf.Sources[0]
+	if got.Type != "local_backlog" || got.Path != "backlog" || got.Repo != "owner/name" {
+		t.Fatalf("source = %+v", got)
+	}
+	missing := strings.Replace(localBacklogWorkflow, "    path: backlog\n", "", 1)
+	_, _, err = mustParse(t, missing)
+	if err == nil || !strings.Contains(err.Error(), "path") {
+		t.Fatalf("missing path: got %v, want a validation error naming path", err)
+	}
+}
+
+func TestSourceSelect(t *testing.T) {
+	wf, _, err := Load("testdata/default-pipeline.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := wf.SourceSelect()
+	if len(got) != 1 || got["label"] != "agent-ready" {
+		t.Fatalf("SourceSelect() = %#v, want map[label:agent-ready]", got)
+	}
+}
+
 // Analyze classifies the default pipeline: merging is side-effecting, merged is
 // terminal, and the request_changes loop (pr_open <-> changes_requested) is a
 // real multi-node SCC.

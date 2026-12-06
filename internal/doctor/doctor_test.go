@@ -138,6 +138,14 @@ func TestRun_HealthyEnvironmentPassesEverything(t *testing.T) {
 		t.Fatalf("got %d results for %d checks", len(results), len(Checks()))
 	}
 	for _, r := range results {
+		// A github_issues workflow has no backlog directory. That check skips;
+		// a skip is not a failure.
+		if r.Name == "source-backlog" {
+			if r.Status != StatusSkip {
+				t.Errorf("source-backlog = %s (%s), want skip", r.Status, r.Detail)
+			}
+			continue
+		}
 		if r.Status != StatusPass {
 			t.Errorf("check %q = %s (%s)", r.Name, r.Status, r.Detail)
 		}
@@ -892,6 +900,53 @@ func TestGHMergeAllowed(t *testing.T) {
 			// every active rule) nor the merge (plain --squash, no --admin).
 			if strings.Contains(got.Fix, "bypass") {
 				t.Errorf("fix must not offer a bypass actor as a remedy, got %q", got.Fix)
+			}
+		})
+	}
+}
+
+func TestSourceBacklog(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "present"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(root, "pipeline.yaml")
+	missing := filepath.Join(root, "missing")
+	tests := []struct {
+		name       string
+		src        config.Source
+		wantStatus Status
+		wantFix    string
+	}{
+		{
+			name:       "directory exists",
+			src:        config.Source{Type: "local_backlog", Path: "present", Repo: "owner/name"},
+			wantStatus: StatusPass,
+		},
+		{
+			name:       "directory missing",
+			src:        config.Source{Type: "local_backlog", Path: "missing", Repo: "owner/name"},
+			wantStatus: StatusFail,
+			wantFix:    "mkdir -p " + missing,
+		},
+		{
+			name:       "github source skips",
+			src:        config.Source{Type: "github_issues", Repo: "owner/name"},
+			wantStatus: StatusSkip,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := Env{
+				ConfigPath: cfg,
+				Workflow:   &config.Workflow{Sources: []config.Source{tc.src}},
+			}
+			got := checkSourceBacklog(context.Background(), env)
+			if got.Status != tc.wantStatus {
+				t.Fatalf("source-backlog = %s (%s), want %s", got.Status, got.Detail, tc.wantStatus)
+			}
+			if got.Fix != tc.wantFix {
+				t.Errorf("fix = %q, want %q", got.Fix, tc.wantFix)
 			}
 		})
 	}

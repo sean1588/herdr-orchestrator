@@ -283,8 +283,8 @@ function agentText(t) {
 
 function issueCell(t) {
   var label = String(t.key);
-  if (!t.repo) return label;
-  return link(github(t.repo, "issues", t.key), label);
+  if (!t.issue_url) return label;
+  return link(t.issue_url, label);
 }
 
 function prCell(t) {

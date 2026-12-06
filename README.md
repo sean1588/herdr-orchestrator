@@ -103,6 +103,9 @@ validator refuses any workflow where a merge could be reached another way. By
 default the pipeline stops just short of the real merge (`dry_run: true`)
 until you say otherwise.
 
+Tasks can also come from files in the run directory (`local_backlog`). See
+[Local backlog](RUNBOOK.md#local-backlog).
+
 ## Documentation
 
 | | |

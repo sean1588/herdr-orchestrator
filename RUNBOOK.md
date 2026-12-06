@@ -84,7 +84,10 @@ failed`), never something that re-drives `merging`. A dry run does neither.
 
 ---
 
-## 2. How work flows in: GitHub issues & labels
+## 2. How work flows in
+
+Labeled GitHub issues are one way in. A directory of task files is the other:
+[Local backlog](#local-backlog).
 
 The daemon does not invent work — it **polls a labeled source**. Every poll it
 lists the repo's open issues carrying the source label; each labeled issue with
@@ -130,6 +133,52 @@ Operating implications:
   *in-flight* issue does **not** stop the drive — use `cancel_task` for that (§5).
 - Triage is the front door: a labeled issue still has to pass the `triage`
   decision (`accept` / `reject` / `needs_human`) before it reaches `implementing`.
+
+### Local backlog
+
+A `local_backlog` source reads `<run-dir>/backlog/`, one Markdown file per
+task, instead of listing labeled issues. `path: backlog` is relative to the
+workflow file. The key is the file name without `.md`: a short lowercase
+hyphenated slug matching `^[a-z0-9][a-z0-9-]*$`.
+
+```yaml
+sources:
+  - id: backlog
+    type: local_backlog
+    path: backlog
+    repo: your-github-user/your-repo
+    emits_to: intake
+```
+
+```markdown
+---
+title: Ship the login form
+status: draft
+depends_on: [user-model]
+---
+```
+
+The front matter uses exactly the fields `title`, `status`, and `depends_on`.
+The body is every byte after the closing `---`. A task with nothing ahead of
+it has `depends_on: []`.
+
+- `draft` — not queued. The poll skips it.
+- `ready` — queued. Picked up when every `depends_on` entry is `done`.
+- `held` — stopped without being completed.
+- `done` — completed.
+
+The daemon is the only writer of `held` and `done`. `depends_on` is a list of
+keys. A `ready` file whose dependency is not `done` waits; the daemon log
+names what it is waiting on. A file that does not parse is skipped; the log
+warns with the reason.
+
+Only intake is local. PRs, CI, and the merge gate remain on GitHub, against
+the `repo` on the source entry.
+
+Changing a `held` file to `ready` does not re-run the task. The daemon's own
+record still has it settled, so the next poll acknowledges it again and the
+file returns to `held`. `enqueue_task` is what re-runs it, after a human
+fixes the cause.
 
 ---
 

@@ -20,10 +20,10 @@ type Reader interface {
 // Controller is the control surface. *scheduler.Scheduler satisfies it. Methods
 // return descriptive errors the tool layer renders verbatim as isError text —
 // no sentinel coupling. Enqueue is idempotent; Cancel errors when no drive is
-// active for the issue.
+// active for the key.
 type Controller interface {
-	Enqueue(ctx context.Context, issue int) error
-	Cancel(ctx context.Context, issue int) error
+	Enqueue(ctx context.Context, key string) error
+	Cancel(ctx context.Context, key string) error
 }
 
 // Messenger delivers text to a running agent. exec.ExecutionBackend satisfies it.
@@ -40,7 +40,7 @@ type Auditor interface {
 type handler struct {
 	reader Reader
 	ctrl   Controller
-	taskID func(int) string // engine.TaskID, injected so mcp needn't import engine
+	taskID func(string) string // engine.TaskID, injected so mcp needn't import engine
 	log    *slog.Logger
 	// deadlines reports the bounds a task in a given state is racing; nil => the
 	// task view simply omits them. now is injectable so age fields are testable.

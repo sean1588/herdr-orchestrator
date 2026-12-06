@@ -18,7 +18,7 @@ func TestSpawn_PreserveBranch_DerivedFromPR(t *testing.T) {
 	ctx := context.Background()
 
 	// Fresh implementer spawn, no PR yet -> PreserveBranch false.
-	t1 := &store.Task{ID: "issue-1", Issue: 1, Branch: "agent/issue-1", CurrentState: "implementing"}
+	t1 := &store.Task{ID: "issue-1", Key: "1", Branch: "agent/issue-1", CurrentState: "implementing"}
 	if err := st.CreateTask(ctx, t1); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestSpawn_PreserveBranch_DerivedFromPR(t *testing.T) {
 
 	// Reviewer spawn after a PR exists -> PreserveBranch true.
 	n := 42
-	t2 := &store.Task{ID: "issue-2", Issue: 2, Branch: "agent/issue-2", CurrentState: "pr_open", PRNumber: &n}
+	t2 := &store.Task{ID: "issue-2", Key: "2", Branch: "agent/issue-2", CurrentState: "pr_open", PRNumber: &n}
 	if err := st.CreateTask(ctx, t2); err != nil {
 		t.Fatal(err)
 	}

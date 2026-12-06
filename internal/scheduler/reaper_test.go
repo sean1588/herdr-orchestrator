@@ -18,7 +18,7 @@ var errTestDeadline = errors.New("test drive deadline")
 // its own — can still be stopped.
 func TestReaperCancelsAWedgedDrive(t *testing.T) {
 	causes := make(chan error, 1)
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		List:        func(context.Context) ([]int, error) { return []int{1}, nil },
 		Disposition: func(context.Context, int) (Disposition, error) { return Open, nil },
 		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -55,7 +55,7 @@ func TestReaperLeavesAHealthyDriveAlone(t *testing.T) {
 	var cancelled bool
 	done := make(chan struct{}, 1)
 
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		List:        func(context.Context) ([]int, error) { return []int{1}, nil },
 		Disposition: func(context.Context, int) (Disposition, error) { return Open, nil },
 		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -118,7 +118,7 @@ func TestReapSkipsClaimedButUnarmedIssues(t *testing.T) {
 // A zero ceiling disables the reaper entirely; Serve must still shut down
 // cleanly rather than block forever waiting on a goroutine that never started.
 func TestReaperDisabledStillShutsDownCleanly(t *testing.T) {
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		List:        func(context.Context) ([]int, error) { return nil, nil },
 		Disposition: func(context.Context, int) (Disposition, error) { return Open, nil },
 		RunTask:     func(context.Context, int) error { return nil },

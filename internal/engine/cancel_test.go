@@ -30,7 +30,7 @@ func TestDriveOperatorCancelSettles(t *testing.T) {
 
 			bg := context.Background()
 			if err := st.CreateTask(bg, &store.Task{
-				ID: "issue-7", Issue: 7, Repo: "owner/repo",
+				ID: "issue-7", Key: "7", Repo: "owner/repo",
 				Branch: "agent/issue-7", CurrentState: "implementing",
 			}); err != nil {
 				t.Fatal(err)
@@ -77,7 +77,7 @@ func TestDriveOperatorCancelOutsideAgentWaitSettles(t *testing.T) {
 
 	bg := context.Background()
 	if err := st.CreateTask(bg, &store.Task{
-		ID: "issue-3", Issue: 3, Repo: "owner/repo",
+		ID: "issue-3", Key: "3", Repo: "owner/repo",
 		Branch: "agent/issue-3", CurrentState: "queued",
 	}); err != nil {
 		t.Fatal(err)
@@ -119,7 +119,7 @@ func TestDriveOperatorCancelWithNonCanceledErrorSettles(t *testing.T) {
 
 	bg := context.Background()
 	if err := st.CreateTask(bg, &store.Task{
-		ID: "issue-4", Issue: 4, Repo: "owner/repo",
+		ID: "issue-4", Key: "4", Repo: "owner/repo",
 		Branch: "agent/issue-4", CurrentState: "implementing",
 	}); err != nil {
 		t.Fatal(err)

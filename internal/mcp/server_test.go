@@ -16,7 +16,7 @@ import (
 
 func testServer() *Server {
 	return New(fakeReader{tasks: map[string]store.Task{}}, &fakeController{},
-		func(i int) string { return "issue-0" }, nil)
+		func(string) string { return "issue-0" }, nil)
 }
 
 func TestServeToolsCall(t *testing.T) {

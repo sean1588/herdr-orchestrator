@@ -16,10 +16,11 @@ import (
 func driveFrom(t *testing.T, e *Engine, st *store.Store, issue int, state string, pr *int) (string, []store.AuditEntry) {
 	t.Helper()
 	ctx := context.Background()
-	id := TaskID(issue)
+	key := fmt.Sprintf("%d", issue)
+	id := TaskID(key)
 	if err := st.CreateTask(ctx, &store.Task{
-		ID: id, Issue: issue, Repo: "owner/repo",
-		Branch: branchName(issue), CurrentState: state, PRNumber: pr,
+		ID: id, Key: key, Repo: "owner/repo",
+		Branch: branchName(key), CurrentState: state, PRNumber: pr,
 	}); err != nil {
 		t.Fatal(err)
 	}

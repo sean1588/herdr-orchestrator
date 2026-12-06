@@ -9,6 +9,38 @@ import (
 	"time"
 )
 
+func TestEvent_MarshalKeyAndLegacyIssue(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ev        Event
+		wantIssue bool
+	}{
+		{name: "numeric", ev: Event{Key: "117", Issue: 117}, wantIssue: true},
+		{name: "opaque", ev: Event{Key: "PROJ-12"}, wantIssue: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := json.Marshal(tc.ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(b, &raw); err != nil {
+				t.Fatal(err)
+			}
+			if raw["key"] != tc.ev.Key {
+				t.Errorf("key = %v, want %s; body %s", raw["key"], tc.ev.Key, b)
+			}
+			got, present := raw["issue"]
+			if present != tc.wantIssue {
+				t.Errorf("issue present = %v, want %v; body %s", present, tc.wantIssue, b)
+			}
+			if tc.wantIssue && got != float64(117) {
+				t.Errorf("issue = %v, want 117", got)
+			}
+		})
+	}
+}
+
 func TestNop_Notify_ReturnsNil(t *testing.T) {
 	if err := (Nop{}).Notify(context.Background(), Event{TaskID: "issue-1", Kind: "escalated"}); err != nil {
 		t.Errorf("Nop.Notify = %v, want nil", err)

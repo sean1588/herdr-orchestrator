@@ -16,7 +16,7 @@ func seedAt(t *testing.T, st *store.Store, state string, pr int, retry map[strin
 	t.Helper()
 	n := pr
 	task := &store.Task{
-		ID: "issue-5", Issue: 5, Branch: "agent/issue-5",
+		ID: "issue-5", Key: "5", Branch: "agent/issue-5",
 		CurrentState: state, PRNumber: &n, RetryCounts: retry,
 	}
 	if err := st.CreateTask(context.Background(), task); err != nil {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -30,7 +31,7 @@ func newStore(t *testing.T) *Store {
 func sampleTask(id string) *Task {
 	return &Task{
 		ID:           id,
-		Issue:        5,
+		Key:          "5",
 		Repo:         "sean1588/minicode",
 		Branch:       "agent/" + id,
 		CurrentState: "implementing",
@@ -57,7 +58,7 @@ func TestCreateGetRoundTrip(t *testing.T) {
 		t.Fatalf("GetTask: %v", err)
 	}
 
-	if got.ID != in.ID || got.Issue != in.Issue || got.Repo != in.Repo ||
+	if got.ID != in.ID || got.Key != in.Key || got.Repo != in.Repo ||
 		got.Branch != in.Branch || got.CurrentState != in.CurrentState || got.PaneID != in.PaneID {
 		t.Errorf("scalar mismatch:\n got=%+v\nwant=%+v", got, in)
 	}
@@ -79,7 +80,7 @@ func TestTask_WorkflowSnapshot_RoundTrips(t *testing.T) {
 	st := newStore(t)
 	ctx := context.Background()
 	want := "version: 0\nname: x\nstates: {}\n"
-	in := &Task{ID: "issue-1", Issue: 1, Repo: "o/r", Branch: "agent/issue-1",
+	in := &Task{ID: "issue-1", Key: "1", Repo: "o/r", Branch: "agent/issue-1",
 		CurrentState: "queued", WorkflowSnapshot: want}
 	if err := st.CreateTask(ctx, in); err != nil {
 		t.Fatal(err)
@@ -314,5 +315,158 @@ func TestRetryCountsNilAndEmpty(t *testing.T) {
 		if !reflect.DeepEqual(got.RetryCounts, c.rc) {
 			t.Errorf("%s: RetryCounts = %#v, want %#v", c.id, got.RetryCounts, c.rc)
 		}
+	}
+}
+
+func TestLegacyIssue(t *testing.T) {
+	for _, tc := range []struct {
+		key string
+		n   int
+		ok  bool
+	}{
+		{"117", 117, true},
+		{"0117", 0, false},
+		{"-3", 0, false},
+		{"1e5", 0, false},
+		{"PROJ-12", 0, false},
+	} {
+		got, ok := (Task{Key: tc.key}).LegacyIssue()
+		if got != tc.n || ok != tc.ok {
+			t.Errorf("LegacyIssue(%q) = %d, %v; want %d, %v", tc.key, got, ok, tc.n, tc.ok)
+		}
+	}
+}
+
+func TestOpen_MigratesIssueColumnToKey(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const oldSchema = `
+CREATE TABLE tasks (
+    id            TEXT PRIMARY KEY,
+    issue         INTEGER NOT NULL,
+    repo          TEXT NOT NULL,
+    branch        TEXT NOT NULL,
+    current_state TEXT NOT NULL,
+    pane_id       TEXT NOT NULL,
+    pane_spawn_state TEXT NOT NULL DEFAULT '',
+    workflow_snapshot TEXT NOT NULL DEFAULT '',
+    state_entry_head TEXT NOT NULL DEFAULT '',
+    agent_status  TEXT NOT NULL DEFAULT '',
+    agent_status_at TEXT NOT NULL DEFAULT '',
+    state_entered_at TEXT NOT NULL DEFAULT '',
+    pr_number     INTEGER,
+    retry_counts  TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);`
+	if _, err := db.Exec(oldSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO tasks
+		(id, issue, repo, branch, current_state, pane_id, retry_counts, created_at, updated_at)
+		VALUES ('issue-117', 117, 'o/r', 'agent/issue-117', 'implementing', '', 'null', '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetTask(ctx, "issue-117")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Key != "117" {
+		t.Fatalf("Key = %q, want 117", got.Key)
+	}
+	assertKeyColumn(t, st)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	got, err = again.GetTask(ctx, "issue-117")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Key != "117" {
+		t.Fatalf("second open Key = %q, want 117", got.Key)
+	}
+	tasks, err := again.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("second open listed %d tasks, want 1", len(tasks))
+	}
+	assertKeyColumn(t, again)
+}
+
+func TestCreateTask_OpaqueKeyRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	for _, key := range []string{"PROJ-12", "1e5"} {
+		t.Run(key, func(t *testing.T) {
+			st := newStore(t)
+			in := sampleTask("issue-" + key)
+			in.Key = key
+			if err := st.CreateTask(ctx, in); err != nil {
+				t.Fatal(err)
+			}
+			got, err := st.GetTask(ctx, in.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Key != key {
+				t.Fatalf("Key = %q, want %q", got.Key, key)
+			}
+		})
+	}
+}
+
+func assertKeyColumn(t *testing.T, st *Store) {
+	t.Helper()
+	rows, err := st.db.QueryContext(context.Background(), `PRAGMA table_info(tasks)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+		if name == "key" && typ != "TEXT" {
+			t.Errorf("key type = %q, want TEXT", typ)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	hasKey, hasIssue := false, false
+	for _, n := range names {
+		switch n {
+		case "key":
+			hasKey = true
+		case "issue":
+			hasIssue = true
+		}
+	}
+	if !hasKey || hasIssue {
+		t.Fatalf("columns = %v, want key and not issue", names)
 	}
 }

@@ -69,15 +69,15 @@ func TestSourceTriageAndResume(t *testing.T) {
 			e := sourceEngine(t, st, b, prs, pages)
 			e.goal = tc.goal
 
-			final, err := e.Run(ctx, 5)
+			final, err := e.Run(ctx, "5")
 			if err != nil || final != tc.want {
 				t.Fatalf("run = %s, %v", final, err)
 			}
-			task, err := st.GetTask(ctx, TaskID(5))
+			task, err := st.GetTask(ctx, TaskID("5"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if task.Issue != 5 || task.ID != TaskID(5) {
+			if task.Key != "5" || task.ID != TaskID("5") {
 				t.Fatalf("identity = %+v", task)
 			}
 			body, err := os.ReadFile(b.spawnLog[0].TaskFile)
@@ -94,7 +94,7 @@ func TestSourceTriageAndResume(t *testing.T) {
 			// another issue-N task or invoking GitHub's issue API.
 			resumed := sourceEngine(t, st, b, prs, pages)
 			resumed.goal = tc.goal
-			if _, err := resumed.Run(ctx, 5); err != nil {
+			if _, err := resumed.Run(ctx, "5"); err != nil {
 				t.Fatal(err)
 			}
 			tasks, err := st.List(ctx)
@@ -130,7 +130,7 @@ func TestSourceSettlement(t *testing.T) {
 			e := sourceEngine(t, st, &fakeBackend{}, struct{ github.PullRequests }{gh}, pages)
 			e.wf.Policies.DryRun = &tc.dry
 			pr := 42
-			task := &store.Task{ID: TaskID(5), Issue: 5, CurrentState: tc.state, PRNumber: &pr}
+			task := &store.Task{ID: TaskID("5"), Key: "5", CurrentState: tc.state, PRNumber: &pr}
 			if err := st.CreateTask(ctx, task); err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +173,7 @@ func TestSourceItemContract(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := &Engine{source: brokenSource{item: tc.item}}
-			_, err := e.sourceItem(context.Background(), &store.Task{Issue: 5})
+			_, err := e.sourceItem(context.Background(), &store.Task{Key: "5"})
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("error = %v", err)
 			}
@@ -185,7 +185,7 @@ func TestAcknowledgeUsesPinnedWorkflowLabel(t *testing.T) {
 	st := newStore(t)
 	pages := &pageSource{}
 	e := sourceEngine(t, st, &fakeBackend{}, &fakeGH{}, pages)
-	task := &store.Task{ID: TaskID(5), Issue: 5, WorkflowSnapshot: strings.ReplaceAll(shippedConfig(t), "agent-ready", "original-ready")}
+	task := &store.Task{ID: TaskID("5"), Key: "5", WorkflowSnapshot: strings.ReplaceAll(shippedConfig(t), "agent-ready", "original-ready")}
 	pinned, err := e.engineForTask(task)
 	if err != nil {
 		t.Fatal(err)

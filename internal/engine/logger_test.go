@@ -85,7 +85,7 @@ func TestNew_LoggerDefaultsToProcessDefault(t *testing.T) {
 				Logger:       logger,
 			})
 			e.goal = "pr_open"
-			if _, err := e.Run(context.Background(), 7); err != nil {
+			if _, err := e.Run(context.Background(), "7"); err != nil {
 				t.Fatalf("run: %v", err)
 			}
 

@@ -285,10 +285,10 @@ func TestDoneChecker_DrainsLabelOnSettled(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newStore(t)
-			const issue = 7
+			const key = "7"
 			if tc.state != "" {
 				if err := st.CreateTask(ctx, &store.Task{
-					ID: engine.TaskID(issue), Issue: issue, Repo: "o/r",
+					ID: engine.TaskID(key), Key: key, Repo: "o/r",
 					Branch: "agent/issue-7", CurrentState: tc.state,
 				}); err != nil {
 					t.Fatalf("CreateTask: %v", err)
@@ -297,7 +297,7 @@ func TestDoneChecker_DrainsLabelOnSettled(t *testing.T) {
 			gh := &fakeGH{}
 			dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, settled: settled, label: "agent-ready", log: discardLogger()}
 
-			got, err := dc.disposition(ctx, issue)
+			got, err := dc.disposition(ctx, key)
 			if err != nil {
 				t.Fatalf("disposition: unexpected error: %v", err)
 			}
@@ -311,7 +311,7 @@ func TestDoneChecker_DrainsLabelOnSettled(t *testing.T) {
 				if len(gh.removed) != 1 {
 					t.Fatalf("want exactly 1 RemoveLabel call, got %d", len(gh.removed))
 				}
-				want := removeCall{repoDir: "/repo", number: issue, label: "agent-ready"}
+				want := removeCall{repoDir: "/repo", number: 7, label: "agent-ready"}
 				if gh.removed[0] != want {
 					t.Errorf("RemoveLabel called with %+v, want %+v", gh.removed[0], want)
 				}
@@ -325,9 +325,9 @@ func TestDoneChecker_DrainsLabelOnSettled(t *testing.T) {
 func TestDoneChecker_LabelRemovalFailureDoesNotBlock(t *testing.T) {
 	ctx := context.Background()
 	st := newStore(t)
-	const issue = 7
+	const key = "7"
 	if err := st.CreateTask(ctx, &store.Task{
-		ID: engine.TaskID(issue), Issue: issue, Repo: "o/r",
+		ID: engine.TaskID(key), Key: key, Repo: "o/r",
 		Branch: "agent/issue-7", CurrentState: "merging",
 	}); err != nil {
 		t.Fatalf("CreateTask: %v", err)
@@ -339,7 +339,7 @@ func TestDoneChecker_LabelRemovalFailureDoesNotBlock(t *testing.T) {
 	}
 	dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, settled: map[string]bool{"merging": true}, label: "agent-ready", log: discardLogger()}
 
-	got, err := dc.disposition(ctx, issue)
+	got, err := dc.disposition(ctx, key)
 	if err != nil {
 		t.Fatalf("disposition must swallow label-removal errors, got: %v", err)
 	}

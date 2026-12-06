@@ -45,7 +45,7 @@ func TestEventLog_CapturesWiredEngineRecords(t *testing.T) {
 	// Recover over a task whose snapshot is unparseable logs a warning through
 	// the engine's logger and skips the task, touching neither herdr nor gh.
 	if err := w.store.CreateTask(ctx, &store.Task{
-		ID: "issue-9", Issue: 9, Branch: "agent/issue-9",
+		ID: "issue-9", Key: "9", Branch: "agent/issue-9",
 		CurrentState: "implementing", WorkflowSnapshot: "not a workflow",
 	}); err != nil {
 		t.Fatalf("create task: %v", err)

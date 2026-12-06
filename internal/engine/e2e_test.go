@@ -29,7 +29,7 @@ func TestE2E_IssueToMerged(t *testing.T) {
 	dryOff := false
 	e.wf.Policies.DryRun = &dryOff // opt into a real merge
 
-	final, err := e.Run(context.Background(), 7)
+	final, err := e.Run(context.Background(), "7")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestE2E_DryRun_HaltsAtMerging(t *testing.T) {
 	b.verdictOnSpawn = map[string]string{"reviewer": `{"verdict":"approve","feedback":""}`}
 	e := newEngine(t, st, b, gh, 5*time.Second)
 
-	final, err := e.Run(context.Background(), 7)
+	final, err := e.Run(context.Background(), "7")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

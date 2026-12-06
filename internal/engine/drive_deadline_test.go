@@ -20,7 +20,7 @@ func TestDriveDeadlineSettlesToTheStateTimeoutTarget(t *testing.T) {
 
 	bg := context.Background()
 	if err := st.CreateTask(bg, &store.Task{
-		ID: "issue-9", Issue: 9, Repo: "owner/repo",
+		ID: "issue-9", Key: "9", Repo: "owner/repo",
 		Branch: "agent/issue-9", CurrentState: "implementing",
 	}); err != nil {
 		t.Fatal(err)

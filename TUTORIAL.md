@@ -344,11 +344,11 @@ Streamable HTTP transport) on a single `/mcp` endpoint. Five tools:
 | Tool | Args | What it does |
 |---|---|---|
 | `list_tasks` | — | all tasks and their current states |
-| `get_task` | `issue` | one task by issue number |
-| `get_audit` | `issue` | a task's full transition history |
-| `cancel_task` | `issue` | cancel the running drive; it settles to `cancelled` |
-| `enqueue_task` | `issue` | (re-)drive an issue: a cancelled or escalated task starts over; idempotent if running; refused if merged or closed |
-| `message_task` | `issue`, `text` | submit one line at a running agent's idle prompt (verified like the kickoff; never into a dialog) |
+| `get_task` | `key` | one task by its source key |
+| `get_audit` | `key` | a task's full transition history |
+| `cancel_task` | `key` | cancel the running drive; it settles to `cancelled` |
+| `enqueue_task` | `key` | (re-)drive a task: a cancelled or escalated task starts over; idempotent if running; refused if merged or closed |
+| `message_task` | `key`, `text` | submit one line at a running agent's idle prompt (verified like the kickoff; never into a dialog) |
 
 Smoke-test it with `curl`:
 
@@ -359,7 +359,7 @@ curl -s 127.0.0.1:7777/mcp -d \
 
 # Cancel the drive for issue 42.
 curl -s 127.0.0.1:7777/mcp -d \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cancel_task","arguments":{"issue":42}}}'
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cancel_task","arguments":{"key":"42"}}}'
 ```
 
 **Semantics to know:**

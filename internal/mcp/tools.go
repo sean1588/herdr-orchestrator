@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,22 +19,27 @@ type toolDef struct {
 }
 
 var (
-	issueSchema   = json.RawMessage(`{"type":"object","properties":{"issue":{"type":"integer","description":"GitHub issue number"}},"required":["issue"]}`)
+	keySchema = json.RawMessage(`{"type":"object","properties":{` +
+		`"key":{"type":"string","description":"Source key (the GitHub issue number for a github_issues source)"},` +
+		`"issue":{"type":"integer","description":"deprecated, use key"}` +
+		`}}`)
 	noArgsSchema  = json.RawMessage(`{"type":"object","properties":{}}`)
 	messageSchema = json.RawMessage(`{"type":"object","properties":{` +
-		`"issue":{"type":"integer","description":"GitHub issue number"},` +
+		`"key":{"type":"string","description":"Source key (the GitHub issue number for a github_issues source)"},` +
+		`"issue":{"type":"integer","description":"deprecated, use key"},` +
 		`"text":{"type":"string","description":"One line to submit at the agent's prompt. No newlines: put multi-line content in a file and reference its path."}` +
-		`},"required":["issue","text"]}`)
+		`},"required":["text"]}`)
 )
 
 func toolDefs() []toolDef {
+	const byKey = "by its source key (the GitHub issue number for a github_issues source)"
 	return []toolDef{
 		{"list_tasks", "List all orchestrator tasks and their current states.", noArgsSchema},
-		{"get_task", "Get one task by its GitHub issue number.", issueSchema},
-		{"get_audit", "Get a task's audit trail (state transitions) by issue number.", issueSchema},
-		{"cancel_task", "Cancel the running drive for an issue; it settles to 'cancelled'.", issueSchema},
-		{"enqueue_task", "Re-drive an issue by number. A cancelled or escalated task starts over from the entry state, unless its remote branch or an open PR from the earlier attempt still exists (delete the branch, close the PR, then enqueue again); a running one is left alone; a merged or closed one is refused.", issueSchema},
-		{"message_task", "Send one line to a running task's agent, delivered and verified like its kickoff. Use only when the agent's pane shows an idle prompt, never a dialog.", messageSchema},
+		{"get_task", "Get one task " + byKey + ".", keySchema},
+		{"get_audit", "Get a task's audit trail (state transitions) " + byKey + ".", keySchema},
+		{"cancel_task", "Cancel the running drive for a task " + byKey + "; it settles to 'cancelled'.", keySchema},
+		{"enqueue_task", "Re-drive a task " + byKey + ". A cancelled or escalated task starts over from the entry state, unless its remote branch or an open PR from the earlier attempt still exists (delete the branch, close the PR, then enqueue again); a running one is left alone; a merged or closed one is refused.", keySchema},
+		{"message_task", "Send one line to a running task's agent, addressed " + byKey + ", delivered and verified like its kickoff. Use only when the agent's pane shows an idle prompt, never a dialog.", messageSchema},
 	}
 }
 
@@ -41,8 +47,13 @@ func toolDefs() []toolDef {
 // (pane id, pane spawn state, workflow snapshot) are omitted; a nil PR and empty
 // retry map are omitted rather than rendered null/{}.
 type TaskView struct {
-	ID          string         `json:"id"`
-	Issue       int            `json:"issue"`
+	ID  string `json:"id"`
+	Key string `json:"key"`
+
+	// Issue is the deprecated numeric alias of Key, filled from LegacyIssue.
+	// Omitted when the key is not a canonical positive decimal integer.
+	Issue int `json:"issue,omitempty"`
+
 	Repo        string         `json:"repo"`
 	Branch      string         `json:"branch"`
 	State       string         `json:"state"`
@@ -87,12 +98,15 @@ func (h *handler) toTaskView(t store.Task) TaskView {
 		rc = nil
 	}
 	v := TaskView{
-		ID: t.ID, Issue: t.Issue, Repo: t.Repo, Branch: t.Branch,
+		ID: t.ID, Key: t.Key, Repo: t.Repo, Branch: t.Branch,
 		State: t.CurrentState, PRNumber: t.PRNumber, RetryCounts: rc,
 		CreatedAt: t.CreatedAt.Format(time.RFC3339), UpdatedAt: t.UpdatedAt.Format(time.RFC3339),
 		AgentStatus:    t.AgentStatus,
 		AgentStatusFor: secondsSince(h.clock(), t.AgentStatusAt),
 		StateFor:       secondsSince(h.clock(), t.StateEnteredAt),
+	}
+	if n, ok := t.LegacyIssue(); ok {
+		v.Issue = n
 	}
 	if h.deadlines != nil {
 		v.StateTimeout, v.BlockedTimeout = h.deadlines(t.CurrentState)
@@ -124,9 +138,22 @@ func toAuditView(a store.AuditEntry) AuditEntryView {
 type callParams struct {
 	Name      string `json:"name"`
 	Arguments struct {
-		Issue *int   `json:"issue"` // pointer so a missing arg is distinguishable from 0
+		Key   string `json:"key"`
+		Issue *int   `json:"issue"` // deprecated; read only when key is absent
 		Text  string `json:"text"`
 	} `json:"arguments"`
+}
+
+// resolveKey is the one place a tool call's arguments become a source key.
+// key wins. The deprecated issue integer is used only when key is absent.
+func resolveKey(key string, issue *int) (string, error) {
+	if key != "" {
+		return key, nil
+	}
+	if issue != nil {
+		return strconv.Itoa(*issue), nil
+	}
+	return "", fmt.Errorf("missing required argument: key")
 }
 
 // callTool dispatches a tools/call. Tool-execution problems (not found, not
@@ -151,24 +178,22 @@ func (h *handler) callTool(ctx context.Context, req request) response {
 		return okResp(req.ID, h.toolJSON(views))
 	}
 
-	// Every other tool requires a positive issue number; a missing int must not
-	// silently become issue 0 and drive/cancel a bogus task.
-	if p.Arguments.Issue == nil || *p.Arguments.Issue <= 0 {
-		return okResp(req.ID, h.toolErr("missing or invalid required argument: issue (positive integer)"))
+	key, err := resolveKey(p.Arguments.Key, p.Arguments.Issue)
+	if err != nil {
+		return okResp(req.ID, h.toolErr(err.Error()))
 	}
-	issue := *p.Arguments.Issue
 
 	switch p.Name {
 	case "get_task":
-		t, err := h.reader.GetTask(ctx, h.taskID(issue))
+		t, err := h.reader.GetTask(ctx, h.taskID(key))
 		if err != nil {
-			return okResp(req.ID, h.toolErr(fmt.Sprintf("issue %d not found", issue)))
+			return okResp(req.ID, h.toolErr(fmt.Sprintf("key %s not found", key)))
 		}
 		return okResp(req.ID, h.toolJSON(h.toTaskView(*t)))
 	case "get_audit":
-		aud, err := h.reader.Audit(ctx, h.taskID(issue))
+		aud, err := h.reader.Audit(ctx, h.taskID(key))
 		if err != nil {
-			return okResp(req.ID, h.toolErr(fmt.Sprintf("issue %d audit: %s", issue, err.Error())))
+			return okResp(req.ID, h.toolErr(fmt.Sprintf("key %s audit: %s", key, err.Error())))
 		}
 		views := make([]AuditEntryView, 0, len(aud))
 		for _, a := range aud {
@@ -176,17 +201,17 @@ func (h *handler) callTool(ctx context.Context, req request) response {
 		}
 		return okResp(req.ID, h.toolJSON(views))
 	case "cancel_task":
-		if err := h.ctrl.Cancel(ctx, issue); err != nil {
+		if err := h.ctrl.Cancel(ctx, key); err != nil {
 			return okResp(req.ID, h.toolErr(err.Error()))
 		}
-		return okResp(req.ID, h.toolText(fmt.Sprintf("cancel dispatched for issue %d", issue)))
+		return okResp(req.ID, h.toolText(fmt.Sprintf("cancel dispatched for issue %s", key)))
 	case "enqueue_task":
-		if err := h.ctrl.Enqueue(ctx, issue); err != nil {
+		if err := h.ctrl.Enqueue(ctx, key); err != nil {
 			return okResp(req.ID, h.toolErr(err.Error()))
 		}
-		return okResp(req.ID, h.toolText(fmt.Sprintf("enqueued issue %d", issue)))
+		return okResp(req.ID, h.toolText(fmt.Sprintf("enqueued issue %s", key)))
 	case "message_task":
-		return okResp(req.ID, h.messageTask(ctx, issue, p.Arguments.Text))
+		return okResp(req.ID, h.messageTask(ctx, key, p.Arguments.Text))
 	default:
 		return okResp(req.ID, h.toolErr("unknown tool: "+p.Name))
 	}
@@ -198,7 +223,7 @@ func (h *handler) callTool(ctx context.Context, req request) response {
 // working, then idle or done, and the drive's wait loop decides from the
 // authoritative artifact exactly as it does for any other agent activity — a
 // message is just more agent activity, not a transition.
-func (h *handler) messageTask(ctx context.Context, issue int, text string) map[string]any {
+func (h *handler) messageTask(ctx context.Context, key, text string) map[string]any {
 	// The kickoff's rule: a prompt takes one line, anything longer goes in a file.
 	if strings.TrimSpace(text) == "" {
 		return h.toolErr("missing required argument: text")
@@ -209,18 +234,18 @@ func (h *handler) messageTask(ctx context.Context, issue int, text string) map[s
 	if h.messenger == nil {
 		return h.toolErr("message_task is not available: no execution backend wired")
 	}
-	t, err := h.reader.GetTask(ctx, h.taskID(issue))
+	t, err := h.reader.GetTask(ctx, h.taskID(key))
 	if err != nil {
-		return h.toolErr(fmt.Sprintf("issue %d not found", issue))
+		return h.toolErr(fmt.Sprintf("key %s not found", key))
 	}
 	if h.settled[t.CurrentState] {
-		return h.toolErr(fmt.Sprintf("issue %d is settled (%s): no running agent to message", issue, t.CurrentState))
+		return h.toolErr(fmt.Sprintf("key %s is settled (%s): no running agent to message", key, t.CurrentState))
 	}
 	if t.PaneID == "" {
-		return h.toolErr(fmt.Sprintf("issue %d has no agent pane (never spawned, or its pane is gone)", issue))
+		return h.toolErr(fmt.Sprintf("key %s has no agent pane (never spawned, or its pane is gone)", key))
 	}
 	if err := h.messenger.Message(ctx, exec.Handle{PaneID: t.PaneID}, text); err != nil {
-		return h.toolErr(fmt.Sprintf("message issue %d: %s", issue, err.Error()))
+		return h.toolErr(fmt.Sprintf("message key %s: %s", key, err.Error()))
 	}
 	// The length, not the text: the audit trail is not a transcript. A failed
 	// write is logged, not returned — the agent already has the message, and an
@@ -232,7 +257,7 @@ func (h *handler) messageTask(ctx context.Context, issue int, text string) map[s
 	if err := h.auditor.AppendAudit(ctx, entry); err != nil {
 		h.log.Warn("message_task: could not record audit entry", "task", t.ID, "err", err)
 	}
-	return h.toolText(fmt.Sprintf("message delivered to issue %d", issue))
+	return h.toolText(fmt.Sprintf("message delivered to issue %s", key))
 }
 
 // An MCP tool result is a list of typed content blocks; isError flags a

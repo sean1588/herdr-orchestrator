@@ -20,7 +20,7 @@ func TestServe_DispatchesEachIssueOnce(t *testing.T) {
 	done := map[int]bool{}
 	ranAll := make(chan struct{})
 
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		List: func(ctx context.Context) ([]int, error) { return []int{1, 2, 3}, nil },
 		Disposition: func(ctx context.Context, issue int) (Disposition, error) {
 			mu.Lock()
@@ -74,7 +74,7 @@ func TestServe_DispatchesEachIssueOnce(t *testing.T) {
 func TestServe_SkipsSettledIssues(t *testing.T) {
 	for _, d := range []Disposition{Stopped, Finished} {
 		var ran int32
-		s := &Scheduler{
+		s := &SchedulerOf[int]{
 			List:        func(ctx context.Context) ([]int, error) { return []int{7}, nil },
 			Disposition: func(ctx context.Context, issue int) (Disposition, error) { return d, nil },
 			RunTask:     func(ctx context.Context, issue int) error { atomic.AddInt32(&ran, 1); return nil },
@@ -96,7 +96,7 @@ func TestServe_SkipsSettledIssues(t *testing.T) {
 func TestServe_RespectsWorkerCap(t *testing.T) {
 	release := make(chan struct{})
 	var cur, max int32
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		List:        func(ctx context.Context) ([]int, error) { return []int{1, 2, 3, 4, 5, 6}, nil },
 		Disposition: func(ctx context.Context, issue int) (Disposition, error) { return Open, nil },
 		RunTask: func(ctx context.Context, issue int) error {
@@ -128,7 +128,7 @@ func TestServe_RespectsWorkerCap(t *testing.T) {
 // Startup seeds non-terminal issues even when the poll source is empty.
 func TestServe_SeedsInFlightOnStartup(t *testing.T) {
 	ran := make(chan int, 1)
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		List:        func(ctx context.Context) ([]int, error) { return nil, nil },
 		Disposition: func(ctx context.Context, issue int) (Disposition, error) { return Open, nil },
 		RunTask:     func(ctx context.Context, issue int) error { ran <- issue; return nil },
@@ -155,7 +155,7 @@ func TestServe_SeedsInFlightOnStartup(t *testing.T) {
 // re-check its merge gate after yielding its worker.
 func TestServe_ResumesSuspendedTaskEachPoll(t *testing.T) {
 	var runs int32
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		List:        func(ctx context.Context) ([]int, error) { return nil, nil },
 		Disposition: func(ctx context.Context, issue int) (Disposition, error) { return Open, nil },       // never settles
 		RunTask:     func(ctx context.Context, issue int) error { atomic.AddInt32(&runs, 1); return nil }, // returns at once (suspend)
@@ -175,7 +175,7 @@ func TestServe_ResumesSuspendedTaskEachPoll(t *testing.T) {
 
 // Serve returns promptly when the context is cancelled.
 func TestServe_ReturnsOnCancel(t *testing.T) {
-	s := &Scheduler{
+	s := &SchedulerOf[int]{
 		List:        func(ctx context.Context) ([]int, error) { return nil, nil },
 		Disposition: func(ctx context.Context, issue int) (Disposition, error) { return Open, nil },
 		RunTask:     func(ctx context.Context, issue int) error { return nil },

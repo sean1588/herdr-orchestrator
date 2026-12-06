@@ -26,7 +26,7 @@ func TestImplementing_IdleWithPR_TreatedAsDone(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	final, err := e.Run(ctx, 7)
+	final, err := e.Run(ctx, "7")
 	if err != nil {
 		t.Fatalf("run: %v (idle-with-PR should transition, not hang)", err)
 	}
@@ -56,7 +56,7 @@ func TestImplementing_IdleWithoutPR_KeepsWaitingThenEscalates(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	final, err := e.Run(ctx, 8)
+	final, err := e.Run(ctx, "8")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

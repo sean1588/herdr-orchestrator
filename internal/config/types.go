@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"time"
 )
 
@@ -147,13 +148,24 @@ type Execution struct {
 	Sandbox bool   `yaml:"sandbox"`
 }
 
-// Source is a place work originates; currently only github_issues, polled by the daemon.
+// Source is a place work originates: github_issues, polled by the daemon, or
+// local_backlog, a directory of Markdown task files.
 type Source struct {
 	ID      string         `yaml:"id"`
 	Type    string         `yaml:"type"`
 	Repo    string         `yaml:"repo"`
+	Path    string         `yaml:"path"` // local_backlog directory; relative paths resolve against the config dir
 	Select  map[string]any `yaml:"select"`
 	EmitsTo string         `yaml:"emits_to"`
+}
+
+// ResolvedPath returns Path joined to configDir when Path is relative, and Path
+// unchanged when it is absolute. This is how a decision rubric path resolves.
+func (s Source) ResolvedPath(configDir string) string {
+	if filepath.IsAbs(s.Path) {
+		return s.Path
+	}
+	return filepath.Join(configDir, s.Path)
 }
 
 // Role is an agent profile.
@@ -302,4 +314,15 @@ func (w *Workflow) SourceLabel() string {
 		}
 	}
 	return ""
+}
+
+// SourceSelect returns the first source's select block, which callers pass
+// verbatim to the source adapter. Nil when the workflow declares no source or
+// that source has no select block. For a github_issues source this is the label
+// map SourceLabel reads; a local_backlog source usually has none.
+func (w *Workflow) SourceSelect() map[string]any {
+	if len(w.Sources) == 0 {
+		return nil
+	}
+	return w.Sources[0].Select
 }

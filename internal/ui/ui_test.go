@@ -22,6 +22,9 @@ func TestEmbeddedPageLoadsNothing(t *testing.T) {
 	if strings.Contains(text, "data-issue") {
 		t.Error("index.html still looks up data-issue")
 	}
+	if strings.Contains(text, `"issues"`) {
+		t.Error(`index.html still builds an "issues" URL`)
+	}
 	forbidden := []string{
 		`src="http`,
 		`src='http`,

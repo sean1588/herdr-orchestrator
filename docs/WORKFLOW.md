@@ -31,7 +31,7 @@ rejected):
 | `name` | Workflow name (non-empty). |
 | `entry_state` | The state a new task starts in (used for reachability checks). |
 | `policies` | Workflow-wide knobs (below). |
-| `sources` | Where work originates — `github_issues`, polled by the `daemon` on the `select:` label. |
+| `sources` | Where work originates. `github_issues` is polled by the `daemon` on the `select:` label. `local_backlog` reads a directory of Markdown task files. |
 | `roles` | Agent profiles a state can `spawn`/`resume`. |
 | `gates` | Deterministic predicates over **authoritative** sources (GitHub). |
 | `decisions` | Constrained judgment hooks with a closed set of `verdicts`. |
@@ -207,8 +207,37 @@ orchestratord validate path/to/your-workflow.yaml
 
 Work intake uses `source.Source`, independently of GitHub pull-request operations.
 The source owns discovery, loading task text, acknowledging settled work, and
-marking successful work complete. `github.IssueSource` implements this boundary;
-the engine receives it separately from `github.PullRequests`.
+marking successful work complete. The engine receives the source separately from
+`github.PullRequests`.
+
+`github_issues` polls one label. `repo` is `owner/name`. `select.label` is the
+label the daemon polls. `emits_to` is the state a discovered task enters.
+
+```yaml
+sources:
+  - id: gh_issues
+    type: github_issues
+    repo: owner/name
+    select: { label: agent-ready }
+    emits_to: intake
+```
+
+`local_backlog` reads a directory of Markdown task files instead of GitHub
+issues. `path` is required. A relative path resolves against the directory that
+contains the workflow file, the same way a decision rubric path does. `repo` is
+the GitHub repo pull requests open against, so doctor's repo check and the
+dashboard's PR links still apply. The daemon refuses to start when that
+directory does not exist. A task's key is the file name without `.md`; the
+dashboard shows it as plain text.
+
+```yaml
+sources:
+  - id: backlog
+    type: local_backlog
+    path: backlog
+    repo: owner/name
+    emits_to: intake
+```
 
 Acknowledgement removes work from discovery without marking it done: cancellation
 and escalation acknowledge, while only successful implementation completes the
@@ -220,5 +249,4 @@ A task's identity past intake is the source key, stored as text. GitHub issues
 keep the ids and branches they already have (`issue-<key>`, `agent/issue-<key>`
 with the issue number as the key), and the store migrates an existing database
 in place. MCP and webhook payloads still accept and emit the integer `issue`
-for a numeric key; that alias is deprecated. A second source adapter is not
-included.
+for a numeric key; that alias is deprecated.

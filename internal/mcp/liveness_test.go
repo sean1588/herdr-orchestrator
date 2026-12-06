@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -101,6 +103,64 @@ func TestTaskView_WithoutDeadlinesStillWorks(t *testing.T) {
 	if v.StateTimeout != "" || v.BlockedTimeout != "" {
 		t.Errorf("deadlines should be empty without a reporter, got (%q, %q)", v.StateTimeout, v.BlockedTimeout)
 	}
+}
+
+// A GitHub task links its key. A local task has no item URL, so the field is
+// absent and the dashboard shows the key as text.
+func TestTaskView_IssueURL(t *testing.T) {
+	base := store.Task{
+		Repo: "o/r", CurrentState: "implementing",
+		CreatedAt: testNow, UpdatedAt: testNow,
+	}
+	githubTask := base
+	githubTask.ID, githubTask.Key = "issue-117", "117"
+	localTask := base
+	localTask.ID, localTask.Key = "issue-add-login", "add-login"
+	tasks := map[string]store.Task{githubTask.ID: githubTask, localTask.ID: localTask}
+
+	t.Run("github", func(t *testing.T) {
+		h := newTestHandler(fakeReader{tasks: tasks}, &fakeController{})
+		h.issueURL = func(repo, key string) string {
+			return "https://github.com/" + repo + "/issues/" + key
+		}
+		res, _ := call(h, "get_task", 117)
+		if res.IsError {
+			t.Fatal(res)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if raw["issue_url"] != "https://github.com/o/r/issues/117" {
+			t.Fatalf("issue_url = %v", raw["issue_url"])
+		}
+	})
+
+	t.Run("local", func(t *testing.T) {
+		h := newTestHandler(fakeReader{tasks: tasks}, &fakeController{})
+		h.issueURL = func(string, string) string { return "" }
+		res := callKey(h, "get_task", "add-login")
+		if res.IsError {
+			t.Fatal(res)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := raw["issue_url"]; ok {
+			t.Fatalf("local task should omit issue_url, got %v", raw["issue_url"])
+		}
+	})
+}
+
+func callKey(h *handler, name, key string) callResult {
+	req := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":{"key":%q}}}`, name, key)
+	raw, _ := h.handle(context.Background(), []byte(req))
+	var out struct {
+		Result callResult `json:"result"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	return out.Result
 }
 
 // A clock that has gone backwards must clamp rather than report a negative age.

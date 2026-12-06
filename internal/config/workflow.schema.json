@@ -53,11 +53,17 @@
       "additionalProperties": true,
       "properties": {
         "id": { "type": "string" },
-        "type": { "type": "string", "enum": ["github_issues"] },
+        "type": { "type": "string", "enum": ["github_issues", "local_backlog"] },
         "repo": { "type": "string" },
+        "path": { "type": "string" },
         "select": { "type": "object" },
         "emits_to": { "type": "string" }
-      }
+      },
+      "if": {
+        "properties": { "type": { "const": "local_backlog" } },
+        "required": ["type"]
+      },
+      "then": { "required": ["path"] }
     },
     "role": {
       "type": "object",

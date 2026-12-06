@@ -74,6 +74,7 @@ func Checks() []Check {
 		{Name: "gh-token-env", Run: checkGHTokenEnv},
 		{Name: "gh-repo", Run: checkGHRepo},
 		{Name: "gh-label", Run: checkGHLabel},
+		{Name: "source-backlog", Run: checkSourceBacklog},
 		{Name: "gh-merge-allowed", Run: checkGHMergeAllowed},
 		{Name: "repo-checkout", Run: checkRepoCheckout},
 		{Name: "repo-base-branch", Run: checkBaseBranch},

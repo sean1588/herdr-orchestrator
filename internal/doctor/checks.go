@@ -345,6 +345,21 @@ func checkGHLabel(ctx context.Context, env Env) Result {
 			env.Label, env.RepoSlug))
 }
 
+// checkSourceBacklog confirms a local_backlog directory is there before the
+// daemon polls it. Any other source has nothing to check.
+func checkSourceBacklog(ctx context.Context, env Env) Result {
+	const name = "source-backlog"
+	if env.Workflow == nil || len(env.Workflow.Sources) == 0 || env.Workflow.Sources[0].Type != "local_backlog" {
+		return skip(name, "not a local_backlog source")
+	}
+	dir := env.Workflow.Sources[0].ResolvedPath(filepath.Dir(env.ConfigPath))
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return fail(name, fmt.Sprintf("backlog directory %s does not exist", dir), "mkdir -p "+dir)
+	}
+	return pass(name, dir)
+}
+
 // mergeFix names the two real remedies for a base branch this account cannot
 // squash-merge into, rather than restating the symptom.
 const mergeFix = "either remove the requirement (drop required approvals — GitHub forbids approving " +

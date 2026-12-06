@@ -19,6 +19,7 @@ import (
 	"github.com/sean1588/herdr-orchestrator/internal/engine"
 	"github.com/sean1588/herdr-orchestrator/internal/github"
 	"github.com/sean1588/herdr-orchestrator/internal/scheduler"
+	"github.com/sean1588/herdr-orchestrator/internal/source"
 	"github.com/sean1588/herdr-orchestrator/internal/store"
 )
 
@@ -295,7 +296,7 @@ func TestDoneChecker_DrainsLabelOnSettled(t *testing.T) {
 				}
 			}
 			gh := &fakeGH{}
-			dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, settled: settled, label: "agent-ready", log: discardLogger()}
+			dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, settled: settled, selector: source.Selector{"label": "agent-ready"}, log: discardLogger()}
 
 			got, err := dc.disposition(ctx, key)
 			if err != nil {
@@ -337,7 +338,7 @@ func TestDoneChecker_LabelRemovalFailureDoesNotBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, settled: map[string]bool{"merging": true}, label: "agent-ready", log: discardLogger()}
+	dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, settled: map[string]bool{"merging": true}, selector: source.Selector{"label": "agent-ready"}, log: discardLogger()}
 
 	got, err := dc.disposition(ctx, key)
 	if err != nil {

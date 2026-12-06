@@ -54,6 +54,10 @@ type TaskView struct {
 	// Omitted when the key is not a canonical positive decimal integer.
 	Issue int `json:"issue,omitempty"`
 
+	// IssueURL is where Key links. Omitted when the source has no item URL,
+	// so a local backlog key renders as plain text.
+	IssueURL string `json:"issue_url,omitempty"`
+
 	Repo        string         `json:"repo"`
 	Branch      string         `json:"branch"`
 	State       string         `json:"state"`
@@ -84,6 +88,10 @@ type TaskView struct {
 // be "" when not configured.
 type Deadlines func(state string) (stateTimeout, blockedTimeout string)
 
+// IssueURL reports where a task key links. Empty means there is no link.
+// Injected the same way as Deadlines, so this package stays free of the workflow types.
+type IssueURL func(repo, key string) string
+
 type AuditEntryView struct {
 	TS        string `json:"ts"`
 	FromState string `json:"from_state"`
@@ -110,6 +118,9 @@ func (h *handler) toTaskView(t store.Task) TaskView {
 	}
 	if h.deadlines != nil {
 		v.StateTimeout, v.BlockedTimeout = h.deadlines(t.CurrentState)
+	}
+	if h.issueURL != nil {
+		v.IssueURL = h.issueURL(t.Repo, t.Key)
 	}
 	return v
 }

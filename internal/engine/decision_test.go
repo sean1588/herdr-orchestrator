@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/sean1588/herdr-orchestrator/internal/exec"
 	"github.com/sean1588/herdr-orchestrator/internal/github"
+	"github.com/sean1588/herdr-orchestrator/internal/source"
 	"github.com/sean1588/herdr-orchestrator/internal/store"
 )
 
@@ -110,6 +112,100 @@ func TestPROpen_ReviewerTask_CarriesRubricAndVerdictInstruction(t *testing.T) {
 	// The kickoff tells the reviewer to write the verdict file.
 	if !strings.Contains(sp.Kickoff, "verdict") || !strings.Contains(sp.Kickoff, verdictPath(e.taskDir, task.ID)) {
 		t.Errorf("kickoff does not instruct writing the verdict file: %q", sp.Kickoff)
+	}
+}
+
+// staticSource is a source whose Get returns one fixed item or error.
+type staticSource struct {
+	item *source.Item
+	err  error
+}
+
+func (s staticSource) List(context.Context, source.Selector) ([]string, error) { return nil, nil }
+func (s staticSource) Get(context.Context, string) (*source.Item, error) {
+	return s.item, s.err
+}
+func (s staticSource) Acknowledge(context.Context, string, source.Selector) error { return nil }
+func (s staticSource) Complete(context.Context, string, string) error             { return nil }
+
+// The review context file carries the source item after the PR pointer, so a
+// reviewer can judge a task that is not a GitHub issue.
+func TestPROpen_ReviewerTask_CarriesSourceItemAfterPRPointer(t *testing.T) {
+	const (
+		key    = "page-9f3c"
+		title  = "Willow gate does not latch"
+		body   = "The gate on the north fence swings free.\n\nLatch it so the herd stays in."
+		branch = "agent/page-9f3c"
+		pr     = 917
+	)
+	st := newStore(t)
+	b := agentDoneBackend()
+	b.verdictOnSpawn = map[string]string{"reviewer": `{"verdict":"approve","feedback":""}`}
+	e := newEngine(t, st, b, &fakeGH{}, 5*time.Second)
+	e.source = staticSource{item: &source.Item{Key: key, Title: title, Body: body}}
+	e.goal = "approved"
+	n := pr
+	task := &store.Task{ID: "issue-" + key, Key: key, Branch: branch, CurrentState: "pr_open", PRNumber: &n}
+	if err := st.CreateTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.drive(context.Background(), task); err != nil {
+		t.Fatalf("drive: %v", err)
+	}
+	path := filepath.Join(e.taskDir, "review-task-"+task.ID+".md")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	text := string(content)
+	rubric, err := os.ReadFile(filepath.Join(e.configDir, "prompts/review.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(text, string(rubric)) {
+		t.Fatalf("review task file does not begin with the rubric:\n%s", text)
+	}
+	head, section, ok := strings.Cut(text, "## Task under review")
+	if !ok {
+		t.Fatalf("review task file has no task section:\n%s", text)
+	}
+	if !strings.Contains(head, "PR #917") || !strings.Contains(head, branch) {
+		t.Fatalf("PR pointer missing before the task section:\n%s", head)
+	}
+	want := "\n\n# " + title + "\n\n" + body + "\n"
+	if section != want {
+		t.Fatalf("task section = %q, want %q", section, want)
+	}
+}
+
+// A source that cannot be fetched stops the review before an agent is spawned.
+func TestPROpen_ReviewerTask_SourceError_DoesNotStart(t *testing.T) {
+	const key = "page-9f3c"
+	srcErr := errors.New("source unavailable")
+	st := newStore(t)
+	b := agentDoneBackend()
+	e := newEngine(t, st, b, &fakeGH{}, 5*time.Second)
+	e.source = staticSource{err: srcErr}
+	e.goal = "approved"
+	n := 917
+	task := &store.Task{ID: "issue-" + key, Key: key, Branch: "agent/page-9f3c", CurrentState: "pr_open", PRNumber: &n}
+	if err := st.CreateTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := e.drive(context.Background(), task)
+	if err == nil {
+		t.Fatal("drive should fail when the source item cannot be fetched")
+	}
+	if !strings.Contains(err.Error(), key) {
+		t.Fatalf("error %q does not name source key %s", err, key)
+	}
+	if !errors.Is(err, srcErr) {
+		t.Fatalf("error %q does not wrap the source error", err)
+	}
+	if b.spawns != 0 {
+		t.Fatalf("review started: %d spawns", b.spawns)
 	}
 }
 

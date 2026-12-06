@@ -515,6 +515,23 @@ When you're done operating:
 
 ---
 
+## Moving a run to `~/.herdr-orchestrator`
+
+Optional. A run left in `~/orchestrator-runs` keeps working. New runs are
+created under `~/.herdr-orchestrator/runs`. To relocate one you already have:
+
+1. Stop the daemon with Ctrl-C in its pane.
+2. Move the directory:
+
+   ```bash
+   mkdir -p ~/.herdr-orchestrator/runs && mv ~/orchestrator-runs/<name> ~/.herdr-orchestrator/runs/<name>
+   ```
+
+3. Start the daemon again with the same flags pointed at the new directory.
+4. Update `PANE` in `run.env` if the pane changed.
+
+---
+
 ## 8. Quick reference
 
 **Scaffold:** `orchestratord init --repo <owner>/<name> [--label agent-ready]

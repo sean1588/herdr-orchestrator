@@ -79,8 +79,11 @@ If a task is legitimately in progress or in a gate wait the daemon re-checks,
 ## Find the run
 
 `setup-orchestrator` starts the daemon and records where the run lives in
-`~/orchestrator-runs/<name>/run.env`. Read it (ask for `<name>` only if more than one
-`~/orchestrator-*/run.env` exists):
+`run.env`. Look for `run.env` in `~/.herdr-orchestrator/runs/*/` and in
+`~/orchestrator-runs/*/`. Ask for `<name>` only if more than one is found
+across both. The directory holding the `run.env` that was found is the run
+directory for everything after — its `pipeline.yaml` and the supervisor log.
+Read `run.env`:
 
 - `PORT` — the MCP endpoint, `http://127.0.0.1:<PORT>/mcp`.
 - `PANE` — the daemon's herdr pane: its log, and where you restart it.
@@ -89,7 +92,7 @@ If a task is legitimately in progress or in a gate wait the daemon re-checks,
 No `run.env` means the daemon is not set up: say so and point at
 `setup-orchestrator`. Do not start a daemon from this skill.
 
-Then read the run's `~/orchestrator-runs/<name>/pipeline.yaml` so you know its
+Then read that run directory's `pipeline.yaml` so you know its
 **state timeouts** and **source label** — you need them to diagnose. The daemon
 also needs a herdr server reachable from this session (`herdr status`), an
 authenticated `gh`, and (for unattended agent runs) the permission setup
@@ -184,7 +187,7 @@ when no one is watching the loop.
 
 ### 4. Log
 Append every autonomous action to a running action log (a markdown file you name
-at loop start, e.g. `orchestrator-supervisor.log` beside the DB). One line each:
+at loop start, e.g. `orchestrator-supervisor.log` in the run directory). One line each:
 `<timestamp> <issue> <action> — <why> → <result>`. An autonomous agent that can
 cancel work owes the human an auditable record of what it did.
 

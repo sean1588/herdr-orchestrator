@@ -76,10 +76,15 @@ func TestToolsList(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"list_tasks": true, "get_task": true, "get_audit": true, "cancel_task": true, "enqueue_task": true, "message_task": true}
+	want := map[string]bool{
+		"list_tasks": true, "get_task": true, "get_audit": true,
+		"cancel_task": true, "enqueue_task": true, "message_task": true,
+		"promote_task": true,
+	}
 	if len(out.Result.Tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(out.Result.Tools), len(want))
 	}
+	schemas := map[string]string{}
 	for _, tl := range out.Result.Tools {
 		if !want[tl.Name] {
 			t.Fatalf("unexpected tool %q", tl.Name)
@@ -87,6 +92,10 @@ func TestToolsList(t *testing.T) {
 		if len(tl.InputSchema) == 0 {
 			t.Fatalf("tool %q missing inputSchema", tl.Name)
 		}
+		schemas[tl.Name] = string(tl.InputSchema)
+	}
+	if schemas["promote_task"] != schemas["cancel_task"] {
+		t.Fatalf("promote_task schema = %s, want the cancel_task schema %s", schemas["promote_task"], schemas["cancel_task"])
 	}
 }
 

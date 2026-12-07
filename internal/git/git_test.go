@@ -171,6 +171,47 @@ func TestLocal_RealRepo(t *testing.T) {
 	}
 }
 
+func TestPush(t *testing.T) {
+	sentinel := errors.New("rejected")
+	tests := []struct {
+		name    string
+		runErr  error
+		wantErr bool
+	}{
+		{name: "pushes and sets upstream"},
+		{name: "runner error is wrapped", runErr: sentinel, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &proc.Fake{Responder: func(proc.Call) ([]byte, error) {
+				return nil, tt.runErr
+			}}
+			err := New(fake).Push(context.Background(), "/repo", "agent/issue-7")
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("Push succeeded, want error")
+				}
+				if !errors.Is(err, sentinel) {
+					t.Fatalf("Push error %v does not wrap %v", err, sentinel)
+				}
+			} else if err != nil {
+				t.Fatalf("Push: %v", err)
+			}
+			if len(fake.Calls) != 1 {
+				t.Fatalf("calls = %d, want 1", len(fake.Calls))
+			}
+			call := fake.Calls[0]
+			if call.Dir != "/repo" || call.Name != "git" {
+				t.Errorf("call = %+v, want git in /repo", call)
+			}
+			wantArgs := []string{"push", "-u", "origin", "agent/issue-7"}
+			if !reflect.DeepEqual(call.Args, wantArgs) {
+				t.Errorf("args = %v, want %v", call.Args, wantArgs)
+			}
+		})
+	}
+}
+
 func exitStatus(t *testing.T, code int) error {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code))

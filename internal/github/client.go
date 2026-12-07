@@ -53,6 +53,10 @@ type PullRequests interface {
 	// FindPR returns the open PR whose head branch is `branch`, or (nil, nil) if
 	// none exists. This is the authoritative artifact-detection signal.
 	FindPR(ctx context.Context, repoDir, branch string) (*PR, error)
+	// CreatePR opens a pull request for branch against base with
+	// `gh pr create --fill --head <branch> --base <base>`, then reads the new
+	// PR back with FindPR. The number comes from that lookup.
+	CreatePR(ctx context.Context, repoDir, branch, base string) (*PR, error)
 	// PRStatus reads the merge-gate inputs (state, checks, reviews, mergeability)
 	// for a PR in one call.
 	PRStatus(ctx context.Context, repoDir string, pr int) (*PRStatus, error)

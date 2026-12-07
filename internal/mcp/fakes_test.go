@@ -40,6 +40,7 @@ func (f fakeReader) Audit(_ context.Context, id string) ([]store.AuditEntry, err
 type fakeController struct {
 	cancelErr  error
 	enqueueErr error
+	promoteErr error
 	calls      []string
 }
 
@@ -51,6 +52,11 @@ func (f *fakeController) Enqueue(_ context.Context, key string) error {
 func (f *fakeController) Cancel(_ context.Context, key string) error {
 	f.calls = append(f.calls, "cancel:"+key)
 	return f.cancelErr
+}
+
+func (f *fakeController) Promote(_ context.Context, key string) error {
+	f.calls = append(f.calls, "promote:"+key)
+	return f.promoteErr
 }
 
 func newTestHandler(r Reader, c Controller) *handler {

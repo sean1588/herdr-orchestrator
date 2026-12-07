@@ -343,3 +343,123 @@ func TestGetTask_ResolvesKey(t *testing.T) {
 		})
 	}
 }
+
+// branchEngine is a live engine whose policy withholds the pull request, so
+// Withheld answers open_pr, merge, or empty from the task's state.
+func branchEngine(t *testing.T) *engine.Engine {
+	t.Helper()
+	raw, err := os.ReadFile("../config/testdata/default-pipeline.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf, _, err := config.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf.Policies.StopAfter = config.StopAtBranch
+	wf.Policies.DryRun = nil
+	return engine.New(engine.Config{
+		Workflow: wf,
+		TaskDir:  t.TempDir(),
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+}
+
+func haltedTasks() map[string]store.Task {
+	pr := 42
+	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
+	return map[string]store.Task{
+		"issue-1": {ID: "issue-1", Key: "1", Repo: "o/r", Branch: "agent/issue-1", CurrentState: "approved", CreatedAt: now, UpdatedAt: now},
+		"issue-2": {ID: "issue-2", Key: "2", Repo: "o/r", Branch: "agent/issue-2", CurrentState: "merging", PRNumber: &pr, CreatedAt: now, UpdatedAt: now},
+		"issue-3": {ID: "issue-3", Key: "3", Repo: "o/r", Branch: "agent/issue-3", CurrentState: "implementing", CreatedAt: now, UpdatedAt: now},
+		"issue-4": {ID: "issue-4", Key: "4", Repo: "o/r", Branch: "agent/issue-4", CurrentState: "pr_open", PRNumber: &pr, CreatedAt: now, UpdatedAt: now},
+	}
+}
+
+func awaitingHandler(t *testing.T) (*handler, *fakeController) {
+	t.Helper()
+	fc := &fakeController{}
+	h := newTestHandler(fakeReader{tasks: haltedTasks()}, fc)
+	h.awaiting = branchEngine(t).Withheld
+	return h, fc
+}
+
+func TestTaskView_Awaiting(t *testing.T) {
+	h, _ := awaitingHandler(t)
+	want := map[string]string{"1": "open_pr", "2": "merge", "3": "", "4": ""}
+
+	res, _ := call(h, "list_tasks", 0)
+	if res.IsError {
+		t.Fatalf("list_tasks: %+v", res)
+	}
+	var listed []map[string]any
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("list_tasks returned %d tasks, want %d", len(listed), len(want))
+	}
+	for _, view := range listed {
+		key, _ := view["key"].(string)
+		assertAwaiting(t, "list_tasks "+key, view, want[key])
+	}
+
+	for key, awaiting := range want {
+		n := 0
+		fmt.Sscanf(key, "%d", &n)
+		one, _ := call(h, "get_task", n)
+		if one.IsError {
+			t.Fatalf("get_task %s: %+v", key, one)
+		}
+		var view map[string]any
+		if err := json.Unmarshal([]byte(one.Content[0].Text), &view); err != nil {
+			t.Fatal(err)
+		}
+		assertAwaiting(t, "get_task "+key, view, awaiting)
+	}
+}
+
+func assertAwaiting(t *testing.T, name string, view map[string]any, want string) {
+	t.Helper()
+	got, present := view["awaiting"]
+	if want == "" {
+		if present {
+			t.Errorf("%s awaiting = %v, want the field omitted", name, got)
+		}
+		return
+	}
+	if got != want {
+		t.Errorf("%s awaiting = %v, want %q", name, got, want)
+	}
+}
+
+func TestPromoteTool_RefusesWhenNothingIsWithheld(t *testing.T) {
+	h, fc := awaitingHandler(t)
+	cases := []struct {
+		issue int
+		want  string
+	}{
+		{3, "task 3 is not waiting on a withheld step (state implementing)"},
+		{2, "task 2 is halted before the merge; merge PR #42 yourself"},
+	}
+	for _, tc := range cases {
+		res, _ := call(h, "promote_task", tc.issue)
+		if !res.IsError || res.Content[0].Text != tc.want {
+			t.Errorf("promote_task %d = %+v, want error %q", tc.issue, res, tc.want)
+		}
+	}
+	if len(fc.calls) != 0 {
+		t.Errorf("controller calls = %v, want none", fc.calls)
+	}
+}
+
+func TestPromoteTool_DispatchesOpenPR(t *testing.T) {
+	h, fc := awaitingHandler(t)
+	res, _ := call(h, "promote_task", 1)
+	if res.IsError || res.Content[0].Text != "promote dispatched for 1" {
+		t.Fatalf("promote_task = %+v, want dispatched", res)
+	}
+	if len(fc.calls) != 1 || fc.calls[0] != "promote:1" {
+		t.Fatalf("controller calls = %v, want [promote:1]", fc.calls)
+	}
+}

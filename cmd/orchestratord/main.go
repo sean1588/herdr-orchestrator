@@ -590,6 +590,10 @@ func cmdDaemon(args []string) int {
 			_, err := w.eng.Run(ctx, key)
 			return err
 		},
+		PromoteTask: func(ctx context.Context, key string) error {
+			_, err := w.eng.Promote(ctx, key)
+			return err
+		},
 		SeedFrom:      dc.seedFrom,
 		Interval:      *pollInterval,
 		Workers:       workers,
@@ -611,6 +615,7 @@ func cmdDaemon(args []string) int {
 		}
 		srv := mcp.New(w.store, sched, engine.TaskID, slog.Default()).
 			WithDeadlines(deadlinesFor(w.wf)).
+			WithAwaiting(w.eng.Withheld).
 			WithIssueURL(w.kind.itemURL).
 			WithMessaging(w.backend, w.store, w.eng.Settled).
 			WithUI(ui.Handler())

@@ -39,6 +39,14 @@ func (s *Server) WithDeadlines(d Deadlines) *Server {
 	return s
 }
 
+// WithAwaiting wires the reporter that tells the task view which step a halted
+// task is waiting on. Optional and chainable: without it the view omits the
+// field, and promote_task refuses every key.
+func (s *Server) WithAwaiting(a Awaiting) *Server {
+	s.h.awaiting = a
+	return s
+}
+
 // WithIssueURL wires the reporter that tells the task view where a key links.
 // Optional and chainable: without it, or when it returns "", the view omits
 // issue_url and the dashboard shows the key as plain text.

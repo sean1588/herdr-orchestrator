@@ -174,6 +174,101 @@ func TestControlEnqueueStoppedRedrives(t *testing.T) {
 	}
 }
 
+// A promote for a key that is already claimed does not start a second run.
+func TestPromoteClaimedDoesNotStartASecondRun(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var runs int32
+	s := &SchedulerOf[int]{
+		Workers:  1,
+		Interval: time.Hour,
+		List:     func(ctx context.Context) ([]int, error) { return nil, nil },
+		SeedFrom: func(ctx context.Context) ([]int, error) { return nil, nil },
+		RunTask: func(ctx context.Context, issue int) error {
+			atomic.AddInt32(&runs, 1)
+			close(started)
+			<-release
+			return nil
+		},
+		PromoteTask: func(ctx context.Context, issue int) error {
+			atomic.AddInt32(&runs, 1)
+			return nil
+		},
+	}
+	s.EnableControl(errTestCause)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = s.Serve(ctx) }()
+
+	if err := s.Enqueue(ctx, 7); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunTask never started")
+	}
+	if err := s.Promote(ctx, 7); err != nil {
+		t.Fatalf("promote of a claimed key: %v", err)
+	}
+	if n := atomic.LoadInt32(&runs); n != 1 {
+		t.Fatalf("runs = %d, want 1", n)
+	}
+	close(release)
+}
+
+// A promote for a settled key is queued even though Disposition reports it
+// finished. Enqueue of that same key is still refused.
+func TestPromoteSettledKeyQueuesEnqueueRefused(t *testing.T) {
+	promoted := make(chan int, 1)
+	var ran int32
+	s := &SchedulerOf[int]{
+		Workers:     1,
+		Interval:    time.Hour,
+		List:        func(ctx context.Context) ([]int, error) { return nil, nil },
+		SeedFrom:    func(ctx context.Context) ([]int, error) { return nil, nil },
+		Disposition: func(ctx context.Context, issue int) (Disposition, error) { return Finished, nil },
+		RunTask:     func(ctx context.Context, issue int) error { atomic.AddInt32(&ran, 1); return nil },
+		PromoteTask: func(ctx context.Context, issue int) error {
+			promoted <- issue
+			return nil
+		},
+		Log: testLog(),
+	}
+	s.EnableControl(errTestCause)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = s.Serve(ctx) }()
+
+	if err := s.Promote(ctx, 7); err != nil {
+		t.Fatalf("promote: %v", err)
+	}
+	select {
+	case got := <-promoted:
+		if got != 7 {
+			t.Fatalf("promoted issue %d, want 7", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("settled key was not promoted")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	var err error
+	for {
+		err = s.Enqueue(ctx, 7)
+		if err != nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err == nil || !strings.Contains(err.Error(), "already settled") {
+		t.Fatalf("enqueue of the settled key: err = %v, want an \"already settled\" error", err)
+	}
+	if n := atomic.LoadInt32(&ran); n != 0 {
+		t.Errorf("Enqueue ran the task %d times, want 0", n)
+	}
+}
+
 // Cancelling one of several concurrent drives interrupts only that drive; the
 // others keep running. This exercises per-issue cancel isolation with >1 worker.
 func TestControlCancelIsolation(t *testing.T) {

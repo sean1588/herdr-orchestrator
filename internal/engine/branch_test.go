@@ -24,9 +24,12 @@ type fakeGit struct {
 	heads    []string
 	headN    int
 	headErr  error
+	pushErr  error
+	ops      []string
 }
 
 func (g *fakeGit) BranchHead(context.Context, string, string) (string, error) {
+	g.ops = append(g.ops, "head")
 	if g.headErr != nil {
 		return "", g.headErr
 	}
@@ -42,7 +45,13 @@ func (g *fakeGit) BranchHead(context.Context, string, string) (string, error) {
 }
 
 func (g *fakeGit) CommitsAhead(context.Context, string, string, string) (int, error) {
+	g.ops = append(g.ops, "ahead")
 	return g.ahead, g.aheadErr
+}
+
+func (g *fakeGit) Push(_ context.Context, repoDir, branch string) error {
+	g.ops = append(g.ops, "push "+repoDir+" "+branch)
+	return g.pushErr
 }
 
 // errFindPR is a GitHub client whose FindPR fails. A branch drive must not ask.

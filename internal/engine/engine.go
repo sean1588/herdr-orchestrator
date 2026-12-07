@@ -5,7 +5,8 @@
 // intake triage decision (accept/reject/needs_human), the changes_requested
 // resume loop, the agent.blocked alert, and the timeout / retry_exhausted
 // escalation edges. The default goal is "merged"; the real merge is withheld
-// under policies.dry_run (default-on), which halts at "merging". The MCP surface
+// when policies.stop_after is pr (the default; dry_run is its alias), which
+// halts at "merging". The MCP surface
 // and cross-task memory remain out of scope: the engine validates them in the
 // full pipeline but does not execute them.
 //
@@ -258,10 +259,11 @@ func (e *Engine) Run(ctx context.Context, key string) (string, error) {
 // being silently run. An empty snapshot (a legacy row written before snapshots
 // existed) falls back to the current config, preserving pre-snapshot behavior.
 //
-// Policies pin alongside the graph, deliberately. dry_run is the motivating
-// case: a flag whose entire job is to withhold a side effect must not stop
-// applying to in-flight work the moment someone edits a file. Changing policy
-// for a running task is therefore an explicit act — cancel it, or let it settle.
+// Policies pin alongside the graph, deliberately. stop_after (aliased by
+// dry_run) is the motivating case: a setting whose entire job is to withhold a
+// side effect must not stop applying to in-flight work the moment someone edits
+// a file. Changing policy for a running task is therefore an explicit act —
+// cancel it, or let it settle.
 func (e *Engine) engineForTask(task *store.Task) (*Engine, error) {
 	if task.WorkflowSnapshot == "" {
 		return e, nil
@@ -391,7 +393,7 @@ func IsStopped(wf *config.Workflow, state string) bool {
 // it. Every field that tied the task to its previous attempt is cleared, so the
 // implementer spawns fresh and, with no PR recorded, recreates the branch from
 // base. The snapshot is kept, like any other drive of an existing task, so a
-// workflow edit (a timeout, dry_run, the graph) does not reach a redrive — that
+// workflow edit (a timeout, stop_after, the graph) does not reach a redrive — that
 // needs a new issue. The entry state comes from that snapshot too, never the
 // daemon's live startState, which may name a state the snapshot graph lacks.
 //

@@ -31,6 +31,12 @@ var sideEffectingActions = map[string]bool{
 // warnings. It is a faithful port of validate_workflow.py's semantic_checks and
 // assumes the workflow has already passed JSON-Schema validation.
 func semanticChecks(wf *Workflow) (warnings, errs []string) {
+	// stop_after and dry_run are one setting. Both set is an error even when
+	// they agree, so the alias cannot drift from the value it names.
+	if wf.Policies.StopAfter != "" && wf.Policies.DryRun != nil {
+		errs = append(errs, "policies: set stop_after or dry_run, not both (dry_run: true is stop_after: pr; dry_run: false is stop_after: merge)")
+	}
+
 	states := wf.States
 	stateNames := sortedKeys(states)
 

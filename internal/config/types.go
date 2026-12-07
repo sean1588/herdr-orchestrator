@@ -25,14 +25,16 @@ type Workflow struct {
 	States     map[string]State    `yaml:"states"`
 }
 
-// Policies holds workflow-wide policy knobs. retry_caps, dry_run, and
+// Policies holds workflow-wide policy knobs. retry_caps, stop_after, and
 // max_concurrent_tasks are enforced (retry_caps bounds the changes_requested
-// loop; dry_run gates the real merge — see DryRunEnabled; max_concurrent_tasks
-// caps the daemon scheduler's concurrent workers). circuit_breaker and execution
-// are recorded but not yet acted on.
+// loop; stop_after is how far a drive goes — see StopLevel; max_concurrent_tasks
+// caps the daemon scheduler's concurrent workers). dry_run is the deprecated
+// alias of stop_after. circuit_breaker and execution are recorded but not yet
+// acted on.
 type Policies struct {
 	MaxConcurrentTasks int            `yaml:"max_concurrent_tasks"` // caps the daemon scheduler's concurrent workers
-	DryRun             *bool          `yaml:"dry_run"`              // gates the real merge; nil => default-on
+	StopAfter          string         `yaml:"stop_after"`           // pr | merge; empty => fall back to dry_run
+	DryRun             *bool          `yaml:"dry_run"`              // deprecated alias of stop_after; nil => unset
 	CircuitBreaker     bool           `yaml:"circuit_breaker"`
 	RetryCaps          map[string]int `yaml:"retry_caps"` // keyed by state name
 	// BlockedTimeout bounds how long an agent may sit *continuously* blocked
@@ -136,10 +138,28 @@ func (wf *Workflow) LongestStateTimeout() (time.Duration, error) {
 	return longest, nil
 }
 
-// DryRunEnabled reports whether auto-merge should be withheld. dry_run is
-// default-on: a nil (absent) or true value gates the merge; only an explicit
-// false performs it.
-func (p Policies) DryRunEnabled() bool { return p.DryRun == nil || *p.DryRun }
+// StopAtPR and StopAtMerge are the policies.stop_after values. Ordered: a
+// drive that stops at pr withholds the merge, and one that stops at merge
+// performs it.
+const (
+	StopAtPR    = "pr"
+	StopAtMerge = "merge"
+)
+
+// StopLevel reports how far a drive goes: stop_after when set; otherwise
+// dry_run: false is merge and dry_run unset or true is pr.
+func (p Policies) StopLevel() string {
+	if p.StopAfter != "" {
+		return p.StopAfter
+	}
+	if p.DryRun != nil && !*p.DryRun {
+		return StopAtMerge
+	}
+	return StopAtPR
+}
+
+// WithholdsMerge reports whether the real merge is withheld.
+func (p Policies) WithholdsMerge() bool { return p.StopLevel() != StopAtMerge }
 
 // Execution describes how agents are run.
 type Execution struct {

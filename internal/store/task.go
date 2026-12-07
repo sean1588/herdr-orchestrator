@@ -24,9 +24,10 @@ type Task struct {
 	// WorkflowSnapshot is the exact config the task started under (raw bytes).
 	// Every drive of an existing task resumes against this — the daemon's poll
 	// loop as well as `orchestratord recover` — never a possibly-edited --config.
-	// Policies pin along with the graph, so dry_run keeps applying to work already
-	// in flight. Set once at create; never rewritten. Empty for tasks created
-	// before this column, which fall back to the current --config.
+	// Policies pin along with the graph, so stop_after (aliased by dry_run) keeps
+	// applying to work already in flight. Set once at create; never rewritten.
+	// Empty for tasks created before this column, which fall back to the current
+	// --config.
 	WorkflowSnapshot string
 	// AgentStatus is the agent's last observed pane status ("working", "idle",
 	// "blocked", "done"); "" before any observation. AgentStatusAt is when that

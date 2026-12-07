@@ -50,11 +50,17 @@ type handler struct {
 	issueURL IssueURL
 	now      func() time.Time
 	// message_task's dependencies; nil messenger => the tool reports itself
-	// unavailable. settled is the set of states a message must never reach.
+	// unavailable. settled refuses a task with no live drive to talk to.
+	// Nil refuses nothing.
 	messenger Messenger
 	auditor   Auditor
-	settled   map[string]bool
+	settled   Settled
 }
+
+// Settled reports whether a task has no live drive left to message. The daemon
+// passes (*engine.Engine).Settled, so message_task refuses the same tasks the
+// scheduler will not re-drive.
+type Settled func(*store.Task) (bool, error)
 
 // clock reads the injectable now, defaulting to the real one. Defensive so a
 // handler built without it (tests, and any future construction site) reports

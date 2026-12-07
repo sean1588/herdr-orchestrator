@@ -83,9 +83,9 @@ const settleTimeout = 15 * time.Second
 
 // CancelState is the reserved terminal a task lands in when an operator cancels
 // it. It is never a workflow state (never in the YAML or workflow.schema.json);
-// the store accepts it as an opaque current_state, and isHalt plus the daemon's
-// settledStates recognize it as terminal so the poller neither re-drives nor
-// re-lists the task; only an operator's enqueue starts it over (see IsStopped).
+// the store accepts it as an opaque current_state, and isHalt plus Settled
+// recognize it as terminal so the poller neither re-drives nor re-lists the
+// task; only an operator's enqueue starts it over (see IsStopped).
 // A workflow that declares a non-terminal state named "cancelled"
 // would see it force-halted; the default pipeline does not.
 const CancelState = "cancelled"
@@ -273,6 +273,46 @@ func (e *Engine) engineForTask(task *store.Task) (*Engine, error) {
 		return nil, fmt.Errorf("task %s: workflow snapshot invalid (fix or migrate the stored config): %w", task.ID, err)
 	}
 	return e.cloneWithWorkflow(wf), nil
+}
+
+// Withheld returns the name of the step the task is halted on because its
+// snapshot withholds it, or "" when it is not halted that way. The answer
+// comes from the task's own snapshot (see engineForTask), not the daemon's
+// current config: a halt is a property of the graph the task is driven against.
+//
+// One case today. The task's state has entry.action merge_pr and the
+// snapshot's policies withhold the merge, which returns "merge".
+func (e *Engine) Withheld(task *store.Task) (string, error) {
+	eng, err := e.engineForTask(task)
+	if err != nil {
+		return "", err
+	}
+	return eng.withheld(task.CurrentState), nil
+}
+
+// Settled reports whether the daemon should stop re-driving the task. True
+// when the state is terminal in the snapshot's graph, is CancelState, or
+// Withheld is not empty. An invalid snapshot is an error; the caller decides
+// whether that fails the check or skips the task.
+func (e *Engine) Settled(task *store.Task) (bool, error) {
+	eng, err := e.engineForTask(task)
+	if err != nil {
+		return false, err
+	}
+	if eng.isSettled(task.CurrentState) {
+		return true, nil
+	}
+	return eng.withheld(task.CurrentState) != "", nil
+}
+
+// withheld names the step held back at state, or "" when state is not a
+// withheld halt. One case: merge_pr under a policy that withholds the merge.
+func (e *Engine) withheld(state string) string {
+	st := e.wf.States[state]
+	if st.Entry != nil && st.Entry.Action == "merge_pr" && e.wf.Policies.WithholdsMerge() {
+		return "merge"
+	}
+	return ""
 }
 
 // Recover reconciles in-flight tasks against live herdr panes and GitHub PRs,

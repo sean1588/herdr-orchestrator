@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,16 @@ func newStore(t *testing.T) *store.Store {
 }
 
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// engineOn is a daemon engine bound to wf, enough for Settled. Drives are not run.
+func engineOn(t *testing.T, wf *config.Workflow) *engine.Engine {
+	t.Helper()
+	return engine.New(engine.Config{
+		Workflow: wf,
+		TaskDir:  t.TempDir(),
+		Logger:   discardLogger(),
+	})
+}
 
 const (
 	goodFixture   = "../../internal/config/testdata/default-pipeline.yaml"
@@ -229,34 +240,167 @@ func TestTerminalStates(t *testing.T) {
 	}
 }
 
-func TestSettledStates(t *testing.T) {
-	wf, _, err := config.Load(goodFixture)
+// A task halted at merge_pr under a snapshot that withholds the merge stays
+// settled after the operator edits the live config to allow it. On current
+// main the seed used the live config's state names and would re-drive it.
+func TestSeedFrom_SnapshotWithholdsMerge_LeavesTaskOut(t *testing.T) {
+	ctx := context.Background()
+	raw, wf := loadGood(t)
+	off := false
+	wf.Policies.DryRun = &off // live config merges; the snapshot still withholds
+	eng := engineOn(t, wf)
+	st := newStore(t)
+
+	const halted, live = "7", "8"
+	createTask(t, st, halted, "merging", string(raw))
+	createTask(t, st, live, "implementing", string(raw))
+
+	haltedTask, err := st.GetTask(ctx, engine.TaskID(halted))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// default pipeline has dry_run: true, so the merge_pr state ("merging") is
-	// settled alongside the terminal states.
-	settled := settledStates(wf)
-	for _, s := range []string{"merged", "closed", "escalated", "merging"} {
-		if !settled[s] {
-			t.Errorf("settledStates under dry_run: want %q settled", s)
+	settled, err := eng.Settled(haltedTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !settled {
+		t.Fatal("Settled = false, want true: the snapshot withholds the merge")
+	}
+
+	dc := doneChecker{store: st, eng: eng, log: discardLogger()}
+	keys, err := dc.seedFrom(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasKey(keys, halted) {
+		t.Errorf("seed = %v, want the withheld task left out", keys)
+	}
+	if !hasKey(keys, live) {
+		t.Errorf("seed = %v, want the in-flight task included", keys)
+	}
+}
+
+// The reverse of the withhold case: the live config would call merging settled
+// only because it withholds the merge, but this task's snapshot merges on its
+// own, so that alone does not settle it.
+func TestSeedFrom_SnapshotMerges_NotSettledByLiveWithhold(t *testing.T) {
+	ctx := context.Background()
+	raw, wf := loadGood(t) // live config withholds the merge
+	eng := engineOn(t, wf)
+	st := newStore(t)
+
+	const key = "7"
+	createTask(t, st, key, "merging", allowMerge(t, raw))
+
+	task, err := st.GetTask(ctx, engine.TaskID(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled, err := eng.Settled(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settled {
+		t.Fatal("Settled = true, want false: the snapshot merges on its own")
+	}
+
+	dc := doneChecker{store: st, eng: eng, log: discardLogger()}
+	keys, err := dc.seedFrom(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasKey(keys, key) {
+		t.Errorf("seed = %v, want the task whose snapshot merges", keys)
+	}
+}
+
+// A snapshot that does not parse fails the disposition check and is left out
+// of the seed. Neither path panics, and a sibling row is still seeded.
+func TestSeedAndDisposition_InvalidSnapshot(t *testing.T) {
+	ctx := context.Background()
+	_, wf := loadGood(t)
+	eng := engineOn(t, wf)
+	st := newStore(t)
+
+	const bad, good = "7", "8"
+	createTask(t, st, bad, "merging", "not: a: workflow")
+	createTask(t, st, good, "implementing", "")
+
+	var buf bytes.Buffer
+	dc := doneChecker{
+		source: github.IssueSource{Client: &fakeGH{}, RepoDir: "/repo"},
+		store:  st, wf: wf, eng: eng,
+		selector: source.Selector{"label": "agent-ready"},
+		log:      slog.New(slog.NewTextHandler(&buf, nil)),
+	}
+
+	got, err := dc.disposition(ctx, bad)
+	if err == nil {
+		t.Fatal("disposition: want the snapshot error, got nil")
+	}
+	if !strings.Contains(err.Error(), "snapshot") {
+		t.Errorf("disposition error = %v, want it to name the snapshot", err)
+	}
+	if got != scheduler.Open {
+		t.Errorf("disposition = %d, want Open alongside the error", got)
+	}
+
+	keys, err := dc.seedFrom(ctx)
+	if err != nil {
+		t.Fatalf("seedFrom: %v", err)
+	}
+	if hasKey(keys, bad) {
+		t.Errorf("seed = %v, want the unparseable task left out", keys)
+	}
+	if !hasKey(keys, good) {
+		t.Errorf("seed = %v, want the sibling task included", keys)
+	}
+	if !strings.Contains(buf.String(), "skipping") {
+		t.Errorf("seed log = %q, want a warning that the task was skipped", buf.String())
+	}
+}
+
+func loadGood(t *testing.T) ([]byte, *config.Workflow) {
+	t.Helper()
+	raw, err := os.ReadFile(goodFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf, _, err := config.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, wf
+}
+
+// allowMerge is the shipped config with the merge permitted.
+func allowMerge(t *testing.T, raw []byte) string {
+	t.Helper()
+	out := strings.Replace(string(raw), "dry_run: true", "dry_run: false", 1)
+	if out == string(raw) {
+		t.Fatal("fixture has no dry_run: true to flip")
+	}
+	return out
+}
+
+func createTask(t *testing.T, st *store.Store, key, state, snapshot string) {
+	t.Helper()
+	if err := st.CreateTask(context.Background(), &store.Task{
+		ID: engine.TaskID(key), Key: key, Repo: "o/r",
+		Branch: "agent/issue-" + key, CurrentState: state,
+		WorkflowSnapshot: snapshot,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hasKey(keys []string, want string) bool {
+	for _, k := range keys {
+		if k == want {
+			return true
 		}
 	}
-	for _, s := range []string{"intake", "queued", "implementing", "pr_open"} {
-		if settled[s] {
-			t.Errorf("settledStates: %q must not be settled", s)
-		}
-	}
-	// dry_run OFF: the engine drives merging -> merged, so "merging" is NOT settled.
-	off := false
-	wf.Policies.DryRun = &off
-	settled = settledStates(wf)
-	if settled["merging"] {
-		t.Error(`settledStates with dry_run off: "merging" must not be settled`)
-	}
-	if !settled["merged"] {
-		t.Error(`settledStates: "merged" must stay settled`)
-	}
+	return false
 }
 
 func TestDoneChecker_DrainsLabelOnSettled(t *testing.T) {
@@ -265,7 +409,7 @@ func TestDoneChecker_DrainsLabelOnSettled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settled := settledStates(wf)
+	eng := engineOn(t, wf)
 
 	// Both settled dispositions drain the label: a stopped task must not
 	// auto-restart on the next poll any more than a finished one may.
@@ -296,7 +440,7 @@ func TestDoneChecker_DrainsLabelOnSettled(t *testing.T) {
 				}
 			}
 			gh := &fakeGH{}
-			dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, settled: settled, selector: source.Selector{"label": "agent-ready"}, log: discardLogger()}
+			dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, eng: eng, selector: source.Selector{"label": "agent-ready"}, log: discardLogger()}
 
 			got, err := dc.disposition(ctx, key)
 			if err != nil {
@@ -338,7 +482,7 @@ func TestDoneChecker_LabelRemovalFailureDoesNotBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, settled: map[string]bool{"merging": true}, selector: source.Selector{"label": "agent-ready"}, log: discardLogger()}
+	dc := doneChecker{source: github.IssueSource{Client: gh, RepoDir: "/repo"}, store: st, wf: wf, eng: engineOn(t, wf), selector: source.Selector{"label": "agent-ready"}, log: discardLogger()}
 
 	got, err := dc.disposition(ctx, key)
 	if err != nil {

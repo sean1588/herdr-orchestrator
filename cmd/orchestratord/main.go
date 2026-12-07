@@ -537,7 +537,6 @@ func cmdDaemon(args []string) int {
 		return 2
 	}
 	sel := source.Selector(w.wf.SourceSelect())
-	settled := settledStates(w.wf)
 	workers := w.wf.Policies.MaxConcurrentTasks
 	if workers < 1 {
 		workers = 1
@@ -562,7 +561,7 @@ func cmdDaemon(args []string) int {
 		}
 	}
 
-	dc := doneChecker{source: w.source, store: w.store, wf: w.wf, settled: settled, selector: sel, log: slog.Default()}
+	dc := doneChecker{source: w.source, store: w.store, wf: w.wf, eng: w.eng, selector: sel, log: slog.Default()}
 
 	// The per-drive ceiling is enforced by the scheduler's reaper, outside the
 	// drive goroutine — the only place that can still act when a drive is wedged.
@@ -589,19 +588,7 @@ func cmdDaemon(args []string) int {
 			_, err := w.eng.Run(ctx, key)
 			return err
 		},
-		SeedFrom: func(ctx context.Context) ([]string, error) {
-			tasks, err := w.store.List(ctx)
-			if err != nil {
-				return nil, err
-			}
-			var out []string
-			for _, tk := range tasks {
-				if !settled[tk.CurrentState] {
-					out = append(out, tk.Key)
-				}
-			}
-			return out, nil
-		},
+		SeedFrom:      dc.seedFrom,
 		Interval:      *pollInterval,
 		Workers:       workers,
 		Log:           slog.Default(),
@@ -623,7 +610,7 @@ func cmdDaemon(args []string) int {
 		srv := mcp.New(w.store, sched, engine.TaskID, slog.Default()).
 			WithDeadlines(deadlinesFor(w.wf)).
 			WithIssueURL(w.kind.itemURL).
-			WithMessaging(w.backend, w.store, settled).
+			WithMessaging(w.backend, w.store, w.eng.Settled).
 			WithUI(ui.Handler())
 		go func() {
 			if err := srv.Serve(ctx, ln); err != nil {
@@ -681,36 +668,41 @@ func terminalStates(wf *config.Workflow) map[string]bool {
 	return out
 }
 
-// settledStates returns the state names at which the daemon must stop re-driving
-// an issue: every terminal state, plus — when the workflow withholds the merge
-// (policies.stop_after is pr; dry_run is the alias) — any merge_pr side-effecting
-// state. The default deliberately halts the engine at the merge gate ("merging"),
-// a NON-terminal state; without treating that as settled, a completed issue would
-// be re-driven on every poll (unbounded audit growth).
-func settledStates(wf *config.Workflow) map[string]bool {
-	out := terminalStates(wf)      // fresh map; safe to extend
-	out[engine.CancelState] = true // an operator-cancelled task is terminal (daemon-owned)
-	if wf.Policies.WithholdsMerge() {
-		for name, s := range wf.States {
-			if s.Entry != nil && s.Entry.Action == "merge_pr" {
-				out[name] = true
-			}
-		}
-	}
-	return out
-}
-
 // doneChecker implements the scheduler's Disposition seam: it reports whether a
 // polled issue's task is open, stopped, or finished and, on either settled path,
 // drains the source label so the poller stops re-listing it. It groups the
 // poll-time dependencies so the scheduler callback stays a plain (ctx, issue) func.
+// Settled is asked of eng, against the task's own snapshot.
 type doneChecker struct {
 	source   source.Source
 	store    *store.Store
 	wf       *config.Workflow
-	settled  map[string]bool
+	eng      *engine.Engine
 	selector source.Selector
 	log      *slog.Logger
+}
+
+// seedFrom lists the keys the scheduler should resume: every stored task that
+// is not settled against its own snapshot. A snapshot that does not parse is
+// logged and left out, so one bad row cannot abort the poll or be re-driven.
+func (d doneChecker) seedFrom(ctx context.Context) ([]string, error) {
+	tasks, err := d.store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for i := range tasks {
+		tk := &tasks[i]
+		settled, err := d.eng.Settled(tk)
+		if err != nil {
+			d.log.Warn("seed: task snapshot invalid; skipping (fix or migrate)", "task", tk.ID, "err", err)
+			continue
+		}
+		if !settled {
+			out = append(out, tk.Key)
+		}
+	}
+	return out, nil
 }
 
 // disposition reports where the issue's task stands. A missing task is Open (it
@@ -730,7 +722,11 @@ func (d doneChecker) disposition(ctx context.Context, key string) (scheduler.Dis
 	if err != nil {
 		return scheduler.Open, err
 	}
-	if !d.settled[tk.CurrentState] {
+	settled, err := d.eng.Settled(tk)
+	if err != nil {
+		return scheduler.Open, err
+	}
+	if !settled {
 		return scheduler.Open, nil
 	}
 	if err := d.source.Acknowledge(ctx, key, d.selector); err != nil {

@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sean1588/herdr-orchestrator/internal/config"
+	"github.com/sean1588/herdr-orchestrator/internal/engine"
 	"github.com/sean1588/herdr-orchestrator/internal/store"
 )
 
@@ -167,7 +172,9 @@ func messageTasks() map[string]store.Task {
 func messageHandler(m Messenger, a Auditor) *handler {
 	h := newTestHandler(fakeReader{tasks: messageTasks()}, &fakeController{})
 	h.messenger, h.auditor = m, a
-	h.settled = map[string]bool{"merged": true, "escalated": true}
+	h.settled = func(t *store.Task) (bool, error) {
+		return t.CurrentState == "merged" || t.CurrentState == "escalated", nil
+	}
 	return h
 }
 
@@ -225,6 +232,46 @@ func TestMessageTool_Refusals(t *testing.T) {
 				t.Errorf("a refused message must not be audited, got %+v", fa.entries)
 			}
 		})
+	}
+}
+
+// A task halted at merge_pr under a snapshot that withholds the merge is
+// refused as settled, even when the live config would merge it.
+func TestMessageTool_RefusesWithheldMerge(t *testing.T) {
+	raw, err := os.ReadFile("../config/testdata/default-pipeline.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf, _, err := config.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	wf.Policies.DryRun = &off
+	eng := engine.New(engine.Config{
+		Workflow: wf,
+		TaskDir:  t.TempDir(),
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+
+	tasks := messageTasks()
+	tasks["issue-11"] = store.Task{
+		ID: "issue-11", Key: "11", CurrentState: "merging", PaneID: "w9:p1",
+		WorkflowSnapshot: string(raw),
+	}
+	fm, fa := &fakeMessenger{}, &fakeAuditor{}
+	h := newTestHandler(fakeReader{tasks: tasks}, &fakeController{})
+	h.messenger, h.auditor, h.settled = fm, fa, eng.Settled
+
+	res := callMessage(h, 11, "hi")
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "settled") {
+		t.Fatalf("want a tool error containing %q, got %+v", "settled", res)
+	}
+	if len(fm.calls) != 0 {
+		t.Errorf("backend must not be touched, got %+v", fm.calls)
+	}
+	if len(fa.entries) != 0 {
+		t.Errorf("a refused message must not be audited, got %+v", fa.entries)
 	}
 }
 

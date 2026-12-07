@@ -48,10 +48,10 @@ func (s *Server) WithIssueURL(u IssueURL) *Server {
 }
 
 // WithMessaging wires message_task: the backend that delivers the text, the
-// audit trail that records it, and the settled states (no live drive to talk
-// to) it refuses. Optional and chainable: without it message_task is a tool
-// error, never a nil dereference.
-func (s *Server) WithMessaging(m Messenger, a Auditor, settled map[string]bool) *Server {
+// audit trail that records it, and the predicate that refuses a task the
+// scheduler considers settled (no live drive to talk to). Optional and
+// chainable: without it message_task is a tool error, never a nil dereference.
+func (s *Server) WithMessaging(m Messenger, a Auditor, settled Settled) *Server {
 	s.h.messenger, s.h.auditor, s.h.settled = m, a, settled
 	return s
 }

@@ -64,6 +64,10 @@ If a task is legitimately in progress or in a gate wait the daemon re-checks,
      prompt, delivered and verified the same way as its kickoff. Refused for an
      unknown issue, a settled task, or a task with no pane. See "Nudging an idle
      agent" below for when it is safe.
+   - `promote_task {key}` — push the branch and open the PR for a task whose
+     `awaiting` is `open_pr`. The task then runs its merge gates and halts
+     before the merge. It needs the user's yes for that task; see "A task
+     waiting on the user".
 
    Control tools are **dispatch-acknowledged, not completion-acknowledged**: a
    success means the command was accepted, not that the drive finished. Always
@@ -110,6 +114,8 @@ Run this each pass. Keep it cheap — most ticks do nothing but observe.
 ### 1. Observe
 - `list_tasks`. For any **non-terminal** task that looks off (see Diagnosis),
   `get_audit {issue}` to read its last transition and *when* it happened.
+  A task whose view has `awaiting` set is finished and waiting on the user,
+  not off. See "A task waiting on the user".
 - Confirm the daemon is alive: if `list_tasks` errors or its pane shows the
   process exited, the daemon is down.
 
@@ -133,6 +139,7 @@ Run this each pass. Keep it cheap — most ticks do nothing but observe.
 
 | Situation | Action |
 |---|---|
+| **A task with `awaiting` set** (`open_pr` or `merge`) | Finished, waiting on the user. It is not to be nudged, cancelled or enqueued. See "A task waiting on the user". |
 | **Daemon down / unreachable** | Restart it in `PANE` with the same `daemon …` command `setup-orchestrator` step 9 ran. On startup it re-seeds and resumes every non-settled task itself — do **not** also run `orchestratord recover` against a live daemon (two engines on one DB/repo). Use `recover` only for a one-shot when no daemon is running. |
 | **A runaway you must stop** — pathological retry churn, its PR closed/merged externally, an agent looping and burning resources | `cancel_task {issue}` to stop the running drive. It settles to `cancelled` and the daemon will not restart it — so then **surface**: a human decides whether to fix the root cause and re-drive it (`enqueue_task`). |
 | **A non-settled task the daemon isn't driving** (idle, e.g. freshly labeled and not yet picked up) | `enqueue_task {issue}` to nudge it. (Never on a cancelled or escalated task — that restarts it, which is a human's call.) |
@@ -158,14 +165,29 @@ call, not yours. Use cancel only for a runaway you have diagnosed, never as a
 first resort, and always **surface afterward** so a human can decide the
 follow-up.
 
+### A task waiting on the user
+
+A task with `awaiting` set is finished, not stuck, and is not to be nudged,
+cancelled or enqueued. `list_tasks` and `get_task` carry the field.
+
+- `awaiting: open_pr` — the review approved and the drive stopped before a
+  PR. Tell the user once, with the branch name and how to read it
+  (`git log main..agent/issue-<key>`, `git diff main...agent/issue-<key>`),
+  and ask whether to open a PR or leave it local. Call `promote_task` only
+  after the user says yes for that task. A yes for one task is not a yes for
+  the next. Log the question and the answer in the action log.
+- `awaiting: merge` — the PR is ready for the user to merge. Report that.
+
 A re-drive restarts the task under the **same workflow snapshot** it started
 with. A fix outside the workflow reaches it — the issue text, the agent's
 `permissions.allow`, the environment (herdr, `gh` auth). A workflow edit — a
-state's timeout, `dry_run`, the graph — does not; that needs a new issue.
+state's timeout, `stop_after`, the graph — does not; that needs a new issue.
 
 ### 3. Escalate (surface to a human)
 
-Surface **only** for a pipeline escalation or an environmental dead-end:
+Surface **only** for a pipeline escalation or an environmental dead-end.
+`awaiting` is not an escalation:
+
 - any task at `escalated`, or a task closed via a `needs_human` triage verdict;
 - an environment you can't fix: herdr down, `gh` not authenticated, an invalid
   config, a disk/DB failure.
@@ -195,7 +217,8 @@ cancel work owes the human an auditable record of what it did.
 ## Diagnosis reference
 
 Terminal states: `merged` (success), `closed` (triage reject), `escalated`
-(needs a human), `cancelled` (operator-cancelled). Everything else is in-flight.
+(needs a human), `cancelled` (operator-cancelled). A task with `awaiting` set
+is finished too, in the state where it halted. Everything else is in-flight.
 
 To find *why* a task is where it is, `get_audit {issue}` and read the last
 transition's `from → to (trigger/result)`:
@@ -296,7 +319,7 @@ get_audit 29 → … implementing → escalated (trigger=timeout)
 - **Idempotency:** before acting, re-check state — never double-cancel or
   double-enqueue the same issue in one tick.
 - **Single-writer respect:** the engine owns task-state transitions. Your control
-  tools (`cancel`/`enqueue`/`message`) are operator signals, not state writes — a cancel
+  tools (`cancel`/`enqueue`/`message`/`promote`) are operator signals, not state writes — a cancel
   settles the drive to `cancelled` through the engine, never behind its back.
   Don't edit the DB directly.
 - **Merges stay gated:** never try to force a merge. The merge gate

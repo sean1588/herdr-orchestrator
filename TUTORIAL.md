@@ -160,7 +160,7 @@ stateDiagram-v2
 ```
 
 Blue states spawn (or resume) an agent; orange `merging` is the one
-side-effecting state (the real merge, gated on `dry_run`); green states are
+side-effecting state (the real merge, performed at `stop_after: merge`); green states are
 terminal — `merged` (success), `closed` (rejected), `escalated` (needs a human).
 `blocked_on_gate` is the wait state: while the merge gate is failing it stays put
 and re-checks each cycle, exiting to `merging` when the gate clears or to
@@ -219,7 +219,7 @@ sources:
     emits_to: intake
 ```
 
-Leave `policies.dry_run: true` for now (it stops before the real merge).
+Leave `policies.stop_after: pr` for now (it opens a PR and stops before the merge).
 
 ### 5.2 Pick an issue
 
@@ -255,7 +255,7 @@ branch, and opens a PR. When the agent reports `done`, the engine checks the
 **`pr_exists`** gate against GitHub (the authoritative signal — an agent saying
 "done" only triggers the check), advances to `pr_open`, and spawns the
 **reviewer**. On `approve` it reaches `approved`, evaluates the merge gate, and —
-because `dry_run` is on — **halts at `merging`** and logs the merge it *would*
+because `stop_after` is `pr` — **halts at `merging`** and logs the merge it *would*
 perform.
 
 ### 5.4 Inspect what happened
@@ -277,19 +277,23 @@ exactly how a task moved and why (e.g. `implementing → pr_open` on
 
 ---
 
-## 6. Going live: turning off dry-run
+## 6. How far a drive goes
 
-`policies.dry_run` is **on by default** and gates the single irreversible side
-effect — the actual merge (not PR creation). With it on, the shipped config
-halts at `merging` and logs the intended merge.
+`policies.stop_after` is how far the orchestrator goes on its own. The shipped
+default is `pr`. `dry_run` is the deprecated alias of this setting.
 
-When you've watched a few runs and trust the loop, set `dry_run: false` in your
-config. Now, once a task reaches `approved` and the merge gate
-(`ci_green` + `no_conflicts` — plus `approvals` if you've added it) passes, the engine runs
-`gh pr merge --squash` and advances to `merged`, then closes the source issue and
-deletes the remote branch. If the gate *doesn't* pass (CI still running, no
-approval yet, conflicts), the task goes to `blocked_on_gate` and is re-checked
-until it clears or times out.
+- `branch` — implement and review on a local branch (`agent/issue-<key>`).
+  Nothing is pushed and no PR is opened. After the review approves, the drive
+  halts (trigger `stop_after`, result `would_open_pr`), the worktree is
+  removed, and the branch stays in the checkout.
+- `pr` — open a PR, review it, wait for the merge gates, and stop before the
+  merge. The drive halts at `merging` and logs the intended merge.
+- `merge` — once a task reaches `approved` and the merge gate
+  (`ci_green` + `no_conflicts` — plus `approvals` if you've added it) passes,
+  the engine runs `gh pr merge --squash` and advances to `merged`, then closes
+  the source issue and deletes the remote branch. If the gate doesn't pass
+  (CI still running, no approval yet, conflicts), the task goes to
+  `blocked_on_gate` and is re-checked until it clears or times out.
 
 > The `approvals` gate (`min_approved: 1`) ships **defined but unused**: GitHub
 > forbids approving your own PR, so on a single-account repo it could never
@@ -319,8 +323,8 @@ Every `--poll-interval` the daemon lists open issues carrying your source's
 `select.label` (`agent-ready`) — from the GitHub remote of your `--repo`
 checkout — starts a task for each new one, and drives them concurrently up to the
 concurrency cap. Label an issue `agent-ready` on GitHub and the next poll picks
-it up; when a task settles (merged, closed, escalated — or halted at the dry-run
-merge gate) the daemon removes the label so it isn't re-listed. Stop the daemon with `Ctrl-C` (SIGINT) — it cancels cleanly;
+it up; when a task settles (merged, closed, escalated — or halted because
+`stop_after` withheld the next step) the daemon removes the label so it isn't re-listed. Stop the daemon with `Ctrl-C` (SIGINT) — it cancels cleanly;
 in-flight tasks resume on the next start via `recover` semantics.
 
 ---

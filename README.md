@@ -38,7 +38,8 @@ Then:
 ```
 
 `/start` installs the daemon, points it at your repo (creating the repo if you
-don't have one), asks whether it should merge on its own or stop just short,
+don't have one), asks how far it should go on its own — a reviewed local
+branch, a PR that stops before the merge, or the merge itself —
 checks the whole environment with `orchestratord doctor`, and starts. It then
 asks one question: **plan something new**, and it works out the issues with
 you, records which depend on which, and feeds them in; or **run issues you
@@ -100,8 +101,10 @@ anything that stalls, exhausts its retries, or needs a human ──▶ escalated
 Triage and review are agent decisions against rubrics you can edit. The step
 into `merging` is a gate on GitHub's checks and mergeability, and the config
 validator refuses any workflow where a merge could be reached another way. By
-default the pipeline stops just short of the real merge (`dry_run: true`)
-until you say otherwise.
+default the pipeline opens a PR and stops before the merge (`stop_after: pr`).
+`stop_after: branch` stops at a reviewed local branch, with nothing pushed and
+no PR opened; `stop_after: merge` merges. `dry_run` is the deprecated alias of
+`stop_after`.
 
 Tasks can also come from files in the run directory (`local_backlog`). See
 [Local backlog](RUNBOOK.md#local-backlog).

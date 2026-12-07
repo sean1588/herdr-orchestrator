@@ -50,18 +50,23 @@ code — read the actual config for the workflow you run):
 | `implementing` | implementer agent writing code in a worktree | `agent.done` + `pr_exists` gate → `pr_open` / `escalated`; 45m timeout; `blocked_timeout` / `no_progress` → `escalated` |
 | `pr_open` | reviewer agent reviewing the PR | `review` decision → `approved` / `changes_requested` / `escalated` |
 | `changes_requested` | implementer resumes with review feedback | `agent.done` + `pr_exists` **and** `head_moved` gates → `pr_open` / `escalated`; `retry_exhausted` → `escalated` |
-| `approved` | merge gate being evaluated | gate pass → `merging`, fail → `blocked_on_gate` |
+| `approved` | merge gate being evaluated. At `stop_after: branch` the drive halts here after the review approves (trigger `stop_after`, result `would_open_pr`): the worktree is removed and the branch stays in the checkout | gate pass → `merging`, fail → `blocked_on_gate`; at `branch`, halt in place |
 | `blocked_on_gate` | merge gate not green; **suspended**, re-checked each poll | gate pass → `merging`; 30m timeout → `escalated` |
-| `merging` | runs the `merge_pr` action (**withheld under `dry_run`**), then closes the issue + deletes the remote branch | `pr.merged` → `merged` |
+| `merging` | runs the `merge_pr` action. At `stop_after: pr` the merge is withheld and the task halts here; at `stop_after: merge` it merges, then closes the issue and deletes the remote branch | halt stays in `merging`; a real merge fires `pr.merged` → `merged` |
 | `merged` | ✅ terminal (success) | — |
 | `closed` | terminal (triage rejected) | — |
 | `escalated` | 🚨 terminal — **needs a human** | — |
 | `cancelled` | terminal — an operator cancelled the drive | — |
 
 `merged` / `closed` / `escalated` / `cancelled` are **settled**: the daemon stops
-re-driving them and removes the source label. Under `dry_run: true` (the shipped
-default) the real merge is withheld and the task halts at `merging` — that is a
-*success* halt, not a failure.
+re-driving them and removes the source label. A halt is settled too, and it is a
+*success*, not a failure. At `stop_after: branch` the halt is the one in
+`approved` above: after the review approves, trigger `stop_after`, result
+`would_open_pr`, the worktree is removed, and the branch stays in the checkout.
+At `stop_after: pr` (the shipped default) the real merge is withheld and the
+task halts at `merging`. `dry_run` is the deprecated alias of `stop_after`
+(`true` is `pr`, `false` is `merge`); setting both is an error.
+`stop_after: merge` performs the merge.
 
 **A confirmed merge also settles the issue.** The engine closes the source issue
 and deletes the remote branch itself, because the default kickoff opens the PR
@@ -69,7 +74,7 @@ with `gh pr create --fill` — which writes no `Closes #N` trailer, so GitHub wo
 close nothing and every merged issue would need closing by hand. Both steps are
 **best-effort**: the merge is irreversible by then, so a bookkeeping failure is a
 log line (`close issue after merge failed` / `delete remote branch after merge
-failed`), never something that re-drives `merging`. A dry run does neither.
+failed`), never something that re-drives `merging`. A halt before the merge does neither.
 
 > **Team repos — add the `approvals` gate back.** The shipped default merge gate
 > is `[ci_green, no_conflicts]`; the `approvals` gate (`min_approved: 1`) is
@@ -167,10 +172,15 @@ it has `depends_on: []`.
 - `held` — stopped without being completed.
 - `done` — completed.
 
-The daemon is the only writer of `held` and `done`. `depends_on` is a list of
-keys. A `ready` file whose dependency is not `done` waits; the daemon log
-names what it is waiting on. A file that does not parse is skipped; the log
-warns with the reason.
+The daemon writes `held` when a task stops without completing and `done` when
+a merge completes it. `depends_on` is a list of keys. A `ready` file whose
+dependency is not `done` waits; the daemon log names what it is waiting on. A
+file that does not parse is skipped; the log warns with the reason.
+
+At `stop_after: branch` and `stop_after: pr` a finished task's file stays
+`held`. A task that depends on it starts only once that file is `done`, which
+you set after merging the work into the base branch, because every task's
+worktree is created from the base branch.
 
 Only intake is local. PRs, CI, and the merge gate remain on GitHub, against
 the `repo` on the source entry.
@@ -209,7 +219,7 @@ runnable by an agent; no human hands required.
    default pipeline (readable copy in [`examples/`](examples/)) wired to your
    repo. Pass `--label <name>` to poll a different label than `agent-ready`.
    Edit nothing else to start; the defaults are chosen to work first-try
-   (`dry_run: true`, merge gate without `approvals` — see §1).
+   (`stop_after: pr`, merge gate without `approvals` — see §1).
 
 3. **Create the source label** in the target repo (init is filesystem-only):
 
@@ -228,15 +238,17 @@ runnable by an agent; no human hands required.
    orchestratord validate <workdir>/pipeline.yaml
    ```
 
-Remember the shipped default is `dry_run: true`: the first run withholds the
-real merge and halts each task at `merging` as a *success*. Supervise one dry
-pass end-to-end, then set `dry_run: false` and restart the daemon.
+Remember the shipped default is `stop_after: pr`: the first run opens a PR,
+reviews it, waits for the merge gates, and halts each task at `merging` as a
+*success*, before the merge. Supervise one pass end-to-end. To have the
+orchestrator merge, set `stop_after: merge` and restart the daemon. To stop at
+a reviewed local branch, set `stop_after: branch`.
 
 **A config edit does not reach work already in flight.** Each task records the
 config it started under and is driven against that snapshot for its whole life,
-policies included. So flipping `dry_run: false` and restarting affects tasks
-started *after* the restart; tasks already parked in `merging` still honor the
-`dry_run: true` they began with. This is deliberate — a flag whose job is to
+policies included. So changing `stop_after` and restarting affects tasks
+started *after* the restart; a task already in flight still honors the level it
+started under. This is deliberate — a flag whose job is to
 withhold a side effect would be worthless if editing a file silently retracted
 it mid-drive. To move an in-flight task onto new rules, let it settle, or cancel
 it and open a fresh issue — `enqueue_task` on a cancelled or escalated task
@@ -408,6 +420,7 @@ tools are your surface:
 | `enqueue_task` | `issue` | nudge an idle issue, or start a **cancelled or escalated** one over (refused if merged or closed) |
 | `cancel_task` | `issue` | stop an actively-running drive; settles it to `cancelled` |
 | `message_task` | `issue`, `text` | tell a parked agent something, one line (see below) |
+| `promote_task` | `key` | push the branch and open the PR for a task whose `awaiting` is `open_pr`; it then runs the merge gates and halts before the merge |
 
 **Two semantics that bound what you can do autonomously:**
 
@@ -595,7 +608,7 @@ needs `OPENROUTER_API_KEY`) ·
 **Preflight:** `orchestratord doctor --config <c> --repo <dir> [--quick]` —
 exit 0 means the environment is ready; every failure names its fix.
 
-**Key policies:** `dry_run` (default-on; withholds the real merge) ·
+**Key policies:** `stop_after` (`branch` stops before a PR, `pr` stops before the merge, `merge` merges; shipped default `pr`) ·
 `retry_caps.<state>` · `no_progress_timeout` (global liveness bound; absent ⇒
 30m, `0s` disables) · `blocked_timeout` (caps *continuous* agent blocking) ·
 `drive_deadline` (hard per-drive ceiling, reaped from outside the drive; absent ⇒
@@ -611,4 +624,4 @@ boundary. Never bind a non-loopback address.
 - **Human getting-started walkthrough** → [TUTORIAL.md](TUTORIAL.md)
 - **What's built vs deferred, tracked debt** → [ROADMAP.md](ROADMAP.md)
 - **The workflow you're running** → its `--config` YAML (states, timeouts,
-  `sources` label, `dry_run`)
+  `sources` label, `stop_after`)

@@ -249,8 +249,14 @@ func (h *handler) messageTask(ctx context.Context, key, text string) map[string]
 	if err != nil {
 		return h.toolErr(fmt.Sprintf("key %s not found", key))
 	}
-	if h.settled[t.CurrentState] {
-		return h.toolErr(fmt.Sprintf("key %s is settled (%s): no running agent to message", key, t.CurrentState))
+	if h.settled != nil {
+		ok, err := h.settled(t)
+		if err != nil {
+			return h.toolErr(fmt.Sprintf("key %s: %s", key, err.Error()))
+		}
+		if ok {
+			return h.toolErr(fmt.Sprintf("key %s is settled (%s): no running agent to message", key, t.CurrentState))
+		}
 	}
 	if t.PaneID == "" {
 		return h.toolErr(fmt.Sprintf("key %s has no agent pane (never spawned, or its pane is gone)", key))

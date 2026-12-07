@@ -122,7 +122,7 @@ func TestDaemonLocalBacklogListsReadyAndHoldsOnEscalate(t *testing.T) {
 	sel := source.Selector(wf.SourceSelect())
 	dc := doneChecker{
 		source: src, store: st, wf: wf,
-		settled:  map[string]bool{"escalated": true},
+		eng:      engineOn(t, wf),
 		selector: sel,
 		log:      discardLogger(),
 	}

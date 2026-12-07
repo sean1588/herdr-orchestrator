@@ -105,10 +105,11 @@ func decisionForState(st config.State) string {
 	return ""
 }
 
-// reviewerTask builds the reviewer's context file (the decision rubric, a PR
-// pointer, and the task title and body) and a single-line kickoff instructing
-// it to write the verdict file. The task text comes from the source, the same
-// way triageTask gets it, so review does not depend on `gh issue view`.
+// reviewerTask builds the reviewer's context file (the decision rubric, a
+// pointer at the handed-over change, and the task title and body) and a
+// single-line kickoff instructing it to write the verdict file. The task text
+// comes from the source, the same way triageTask gets it, so review does not
+// depend on `gh issue view`.
 func (e *Engine) reviewerTask(ctx context.Context, task *store.Task, decisionName string) (taskFile, kickoff string, err error) {
 	d := e.wf.Decisions[decisionName]
 	rubric, err := e.readRubric(d.Impl.Rubric)
@@ -119,9 +120,10 @@ func (e *Engine) reviewerTask(ctx context.Context, task *store.Task, decisionNam
 	if err != nil {
 		return "", "", fmt.Errorf("review: fetch source item %q: %w", task.Key, err)
 	}
+	art := e.artifactOf(task)
 	path := filepath.Join(e.taskDir, "review-task-"+task.ID+".md")
-	body := fmt.Sprintf("%s\n\n## PR under review\n\nPR #%d on branch %s. Read the changes with `gh pr diff %d`.\n\n## Task under review\n\n# %s\n\n%s\n",
-		rubric, prNum(task), task.Branch, prNum(task), item.Title, item.Body)
+	body := fmt.Sprintf("%s\n\n%s\n\n## Task under review\n\n# %s\n\n%s\n",
+		rubric, art.reviewPointer(), item.Title, item.Body)
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		return "", "", fmt.Errorf("write review task file: %w", err)
 	}
@@ -129,10 +131,7 @@ func (e *Engine) reviewerTask(ctx context.Context, task *store.Task, decisionNam
 		return "", "", fmt.Errorf("decision %q: %w", decisionName, err)
 	}
 	vp := verdictPath(e.taskDir, task.ID)
-	kickoff = fmt.Sprintf(
-		"Review PR #%d (branch %s) following the rubric in %s. When done, write your verdict as JSON {\"verdict\": one of %v, \"feedback\": \"...\"} to %s. Stop when the verdict file is written.",
-		prNum(task), task.Branch, path, d.Verdicts, vp)
-	return path, kickoff, nil
+	return path, art.reviewKickoff(path, d.Verdicts, vp), nil
 }
 
 // triageTask builds the triager's context file (the decision rubric + the issue
@@ -166,9 +165,10 @@ func (e *Engine) triageTask(ctx context.Context, task *store.Task, decisionName 
 
 // feedbackTask builds the context file + kickoff for a resumed implementer. With
 // "review_feedback" it carries the reviewer's feedback (from the verdict file) so
-// the implementer addresses the requested changes and updates the PR. By the time
-// a task reaches changes_requested the original implementer pane is gone (the
-// reviewer replaced the per-task workspace), so this is a fresh implementer spawn.
+// the implementer addresses the requested changes and updates the handed-over
+// change. By the time a task reaches changes_requested the original implementer
+// pane is gone (the reviewer replaced the per-task workspace), so this is a
+// fresh implementer spawn.
 func (e *Engine) feedbackTask(task *store.Task, with string) (taskFile, kickoff string, err error) {
 	feedback := ""
 	if with == "review_feedback" {
@@ -181,20 +181,17 @@ func (e *Engine) feedbackTask(task *store.Task, with string) (taskFile, kickoff 
 			e.log.Warn("resuming implementer with empty feedback: verdict unreadable", "task", task.ID, "err", verr)
 		}
 	}
+	art := e.artifactOf(task)
 	path := filepath.Join(e.taskDir, "feedback-task-"+task.ID+".md")
-	body := fmt.Sprintf("# Address review feedback\n\nThe reviewer requested changes on PR #%d (branch %s):\n\n%s\n",
-		prNum(task), task.Branch, feedback)
+	body := art.reworkBody(feedback)
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		return "", "", fmt.Errorf("write feedback task file: %w", err)
 	}
-	// `git push -u origin <branch>`, not a bare `git push`: task branches are created
-	// --no-track (so a bare push can never retarget the base branch), which leaves an
-	// agent that skipped the implementer kickoff's -u with no upstream at all.
-	// Spelling the refspec out here makes this round work regardless.
-	kickoff = fmt.Sprintf(
-		"Address the review feedback in %s on branch %s, then commit and run 'git push -u origin %s' so PR #%d updates. Stop when pushed.",
-		path, task.Branch, task.Branch, prNum(task))
-	return path, kickoff, nil
+	// The PR kickoff spells `git push -u origin <branch>`, not a bare `git push`:
+	// task branches are created --no-track (so a bare push can never retarget the
+	// base branch), which leaves an agent that skipped the implementer kickoff's
+	// -u with no upstream at all. The branch kickoff does not push.
+	return path, art.reworkKickoff(path), nil
 }
 
 // readRubric reads a decision rubric, resolving a relative path against the

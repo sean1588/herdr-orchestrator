@@ -33,7 +33,7 @@ type Workflow struct {
 // acted on.
 type Policies struct {
 	MaxConcurrentTasks int            `yaml:"max_concurrent_tasks"` // caps the daemon scheduler's concurrent workers
-	StopAfter          string         `yaml:"stop_after"`           // pr | merge; empty => fall back to dry_run
+	StopAfter          string         `yaml:"stop_after"`           // branch | pr | merge; empty => fall back to dry_run
 	DryRun             *bool          `yaml:"dry_run"`              // deprecated alias of stop_after; nil => unset
 	CircuitBreaker     bool           `yaml:"circuit_breaker"`
 	RetryCaps          map[string]int `yaml:"retry_caps"` // keyed by state name
@@ -138,12 +138,13 @@ func (wf *Workflow) LongestStateTimeout() (time.Duration, error) {
 	return longest, nil
 }
 
-// StopAtPR and StopAtMerge are the policies.stop_after values. Ordered: a
-// drive that stops at pr withholds the merge, and one that stops at merge
-// performs it.
+// StopAtBranch, StopAtPR, and StopAtMerge are the policies.stop_after values.
+// Ordered: branch withholds the pull request (and therefore the merge), pr
+// opens the pull request and withholds the merge, and merge performs it.
 const (
-	StopAtPR    = "pr"
-	StopAtMerge = "merge"
+	StopAtBranch = "branch"
+	StopAtPR     = "pr"
+	StopAtMerge  = "merge"
 )
 
 // StopLevel reports how far a drive goes: stop_after when set; otherwise
@@ -158,8 +159,13 @@ func (p Policies) StopLevel() string {
 	return StopAtPR
 }
 
-// WithholdsMerge reports whether the real merge is withheld.
+// WithholdsMerge reports whether the real merge is withheld. True at branch
+// and at pr.
 func (p Policies) WithholdsMerge() bool { return p.StopLevel() != StopAtMerge }
+
+// WithholdsPR reports whether the drive stops before opening a pull request.
+// True only at branch.
+func (p Policies) WithholdsPR() bool { return p.StopLevel() == StopAtBranch }
 
 // Execution describes how agents are run.
 type Execution struct {

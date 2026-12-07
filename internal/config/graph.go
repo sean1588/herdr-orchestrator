@@ -34,6 +34,47 @@ func Analyze(wf *Workflow) GraphAnalysis {
 	}
 }
 
+// DeliveredStates is every state reachable from the pass target of a transition
+// that evaluates a github_pr gate, including that target. Work that has been
+// handed over — a pull request, or the local branch when stop_after is branch —
+// lives in these states. States before the handoff (intake, queued,
+// implementing) do not.
+func (wf *Workflow) DeliveredStates() map[string]bool {
+	graph := buildGraph(wf)
+	delivered := map[string]bool{}
+	var walk func(string)
+	walk = func(name string) {
+		if delivered[name] {
+			return
+		}
+		delivered[name] = true
+		for _, next := range graph[name] {
+			walk(next)
+		}
+	}
+	for _, name := range sortedKeys(wf.States) {
+		for _, t := range wf.States[name].Transitions {
+			if !evaluatesGateType(wf, t, "github_pr") {
+				continue
+			}
+			if pass := t.Branch["pass"]; pass != "" {
+				walk(pass)
+			}
+		}
+	}
+	return delivered
+}
+
+// evaluatesGateType reports whether t evaluates a gate of the given type.
+func evaluatesGateType(wf *Workflow, t Transition, typ string) bool {
+	for _, gname := range t.GateRefs() {
+		if wf.Gates[gname].Type == typ {
+			return true
+		}
+	}
+	return false
+}
+
 // buildGraph builds the directed transition graph: state -> destination states.
 // Action-only transitions contribute no edge (mirrors validate_workflow.py).
 func buildGraph(wf *Workflow) map[string][]string {

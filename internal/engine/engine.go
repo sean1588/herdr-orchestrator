@@ -35,6 +35,7 @@ import (
 	"github.com/sean1588/herdr-orchestrator/internal/classify"
 	"github.com/sean1588/herdr-orchestrator/internal/config"
 	"github.com/sean1588/herdr-orchestrator/internal/exec"
+	"github.com/sean1588/herdr-orchestrator/internal/git"
 	"github.com/sean1588/herdr-orchestrator/internal/github"
 	"github.com/sean1588/herdr-orchestrator/internal/notify"
 	"github.com/sean1588/herdr-orchestrator/internal/source"
@@ -95,6 +96,7 @@ type Config struct {
 	Workflow     *config.Workflow
 	Backend      exec.ExecutionBackend
 	PullRequests github.PullRequests
+	Git          git.Local // local branch reads; required when stop_after is branch
 	Source       source.Source
 	Store        *store.Store
 
@@ -135,9 +137,12 @@ type Engine struct {
 	wf             *config.Workflow
 	backend        exec.ExecutionBackend
 	gh             github.PullRequests
+	git            git.Local
 	source         source.Source
 	store          *store.Store
 	workflowSource []byte
+	// delivery is chosen from the bound workflow's stop_after. See bindDelivery.
+	delivery delivery
 
 	repoDir, base, repo string
 	configDir           string
@@ -158,6 +163,7 @@ func New(c Config) *Engine {
 		wf:             c.Workflow,
 		backend:        c.Backend,
 		gh:             c.PullRequests,
+		git:            c.Git,
 		source:         c.Source,
 		store:          c.Store,
 		workflowSource: c.WorkflowSource,
@@ -214,6 +220,7 @@ func New(c Config) *Engine {
 	if e.notifier == nil {
 		e.notifier = notify.Nop{}
 	}
+	e.bindDelivery()
 	return e
 }
 
@@ -280,14 +287,17 @@ func (e *Engine) engineForTask(task *store.Task) (*Engine, error) {
 // comes from the task's own snapshot (see engineForTask), not the daemon's
 // current config: a halt is a property of the graph the task is driven against.
 //
-// One case today. The task's state has entry.action merge_pr and the
-// snapshot's policies withhold the merge, which returns "merge".
+// "merge": the task's state has entry.action merge_pr and the snapshot
+// withholds the merge.
+// "open_pr": the task sits on a merge-gate state (a status.changed transition)
+// with no pull request, and the snapshot withholds the PR (stop_after: branch).
+// A task in that same state that already has a pull request is not withheld.
 func (e *Engine) Withheld(task *store.Task) (string, error) {
 	eng, err := e.engineForTask(task)
 	if err != nil {
 		return "", err
 	}
-	return eng.withheld(task.CurrentState), nil
+	return eng.withheld(task), nil
 }
 
 // Settled reports whether the daemon should stop re-driving the task. True
@@ -302,15 +312,20 @@ func (e *Engine) Settled(task *store.Task) (bool, error) {
 	if eng.isSettled(task.CurrentState) {
 		return true, nil
 	}
-	return eng.withheld(task.CurrentState) != "", nil
+	return eng.withheld(task) != "", nil
 }
 
-// withheld names the step held back at state, or "" when state is not a
-// withheld halt. One case: merge_pr under a policy that withholds the merge.
-func (e *Engine) withheld(state string) string {
-	st := e.wf.States[state]
+// withheld names the step held back for task, or "" when it is not a withheld
+// halt. merge_pr under a policy that withholds the merge returns "merge". A
+// merge-gate state with no pull request under a policy that withholds the PR
+// returns "open_pr".
+func (e *Engine) withheld(task *store.Task) string {
+	st := e.wf.States[task.CurrentState]
 	if st.Entry != nil && st.Entry.Action == "merge_pr" && e.wf.Policies.WithholdsMerge() {
 		return "merge"
+	}
+	if task.PRNumber == nil && e.wf.Policies.WithholdsPR() && findEventTransition(st, "status.changed") != nil {
+		return "open_pr"
 	}
 	return ""
 }
@@ -357,7 +372,11 @@ func (e *Engine) cloneWithWorkflow(wf *config.Workflow) *Engine {
 	// The liveness bound is a policy of the workflow, so it must be re-resolved
 	// against the snapshot rather than inherited from the daemon's current config.
 	c.noProgress = resolveNoProgress(nil, wf, e.log)
-	return &c
+	// The handover is a policy of the workflow too. Rebind on the copy so it
+	// points at the snapshot's stop_after, not the daemon's.
+	out := &c
+	out.bindDelivery()
+	return out
 }
 
 // resolveNoProgress resolves the global liveness bound: an explicit override
@@ -674,7 +693,22 @@ func (e *Engine) runState(ctx context.Context, task *store.Task) (next, trigger,
 	// timeout (blocked_on_gate) evaluates once and, while the gate neither passes
 	// nor has timed out, suspends (yields its worker); one without (approved) checks
 	// once on entry and branches.
+	//
+	// stop_after: branch never opens a PR, so the merge gates have nothing to
+	// read. Halt on the action path instead of failing them until the state
+	// times out. The worktree is released here: the deliverable is the local
+	// branch, and git will not check out a branch a worktree still holds. The
+	// halt at merge_pr (stop_after: pr) keeps its worktree.
 	if sct := findEventTransition(st, "status.changed"); sct != nil {
+		if task.PRNumber == nil && e.wf.Policies.WithholdsPR() {
+			e.log.Info("stop_after branch: would open a PR", "task", task.ID, "branch", task.Branch)
+			if e.backend != nil {
+				if cerr := e.backend.Cleanup(ctx, task.ID); cerr != nil {
+					e.log.Warn("cleanup failed", "task", task.ID, "state", task.CurrentState, "err", cerr)
+				}
+			}
+			return "", "stop_after", "would_open_pr", nil
+		}
 		if timeoutT := findTimeoutTransition(st); timeoutT != nil {
 			return e.evaluateGateOrSuspend(ctx, task, sct, timeoutT)
 		}
@@ -1085,8 +1119,9 @@ func (e *Engine) evaluateGate(ctx context.Context, task *store.Task, t *config.T
 		if !ok {
 			return "", fmt.Errorf("gate %q not declared", gname)
 		}
-		// The merge gates read PR status; fetch it once, lazily.
-		if g.Type != "github_pr" && status == nil {
+		// The merge gates read PR status; fetch it once, lazily. github_commits
+		// compares the artifact head (the PR, or the local branch) and does not.
+		if g.Type != "github_pr" && g.Type != "github_commits" && status == nil {
 			if task.PRNumber == nil {
 				return "fail", nil // no PR yet => merge gates cannot pass
 			}
@@ -1112,17 +1147,11 @@ func (e *Engine) evaluateGate(ctx context.Context, task *store.Task, t *config.T
 func (e *Engine) gatePass(ctx context.Context, task *store.Task, name string, g config.Gate, status *github.PRStatus) (bool, error) {
 	switch g.Type {
 	case "github_pr":
-		pr, err := e.gh.FindPR(ctx, e.repoDir, task.Branch)
+		ok, err := e.delivery.delivered(ctx, task)
 		if err != nil {
 			return false, fmt.Errorf("gate %q: %w", name, err)
 		}
-		if pr == nil {
-			return false, nil
-		}
-		n := pr.Number
-		task.PRNumber = &n
-		e.log.Info("gate pass: PR detected", "task", task.ID, "gate", name, "pr", n)
-		return true, nil
+		return ok, nil
 	case "github_checks":
 		return status.ChecksGreen(), nil
 	case "github_reviews":
@@ -1134,7 +1163,7 @@ func (e *Engine) gatePass(ctx context.Context, task *store.Task, name string, g 
 		// the task here, so it could only pass, whether or not the implementer
 		// addressed a single line of the review.
 		if task.StateEntryHead == "" {
-			// No baseline: no PR when the state was entered, a status read that
+			// No baseline: no head when the state was entered, a read that
 			// failed, or a task predating the column. We cannot answer, so we
 			// degrade to the previous behavior (pass) rather than escalating a task
 			// on a question we never captured the input for. Logged, never silent.
@@ -1142,13 +1171,17 @@ func (e *Engine) gatePass(ctx context.Context, task *store.Task, name string, g 
 				"task", task.ID, "gate", name, "state", task.CurrentState)
 			return true, nil
 		}
-		if status.HeadSHA == "" {
+		head, err := e.artifactOf(task).head(ctx, status)
+		if err != nil {
+			return false, fmt.Errorf("gate %q: %w", name, err)
+		}
+		if head == "" {
 			return false, fmt.Errorf("gate %q: PR status carries no head SHA", name)
 		}
-		moved := status.HeadSHA != task.StateEntryHead
+		moved := head != task.StateEntryHead
 		if !moved {
 			e.log.Info("gate fail: head has not moved since state entry",
-				"task", task.ID, "gate", name, "state", task.CurrentState, "head", status.HeadSHA)
+				"task", task.ID, "gate", name, "state", task.CurrentState, "head", head)
 		}
 		return moved, nil
 	case "github_mergeable":
@@ -1205,9 +1238,10 @@ func (e *Engine) spawn(ctx context.Context, task *store.Task, role string, st co
 		TaskFile: taskFile,
 		Launch:   r.Launch,
 		Kickoff:  kickoff,
-		// A task with a detected PR is being re-spawned (reviewer/resume): keep
-		// its branch so the PR's commits survive (see exec.Spawn.PreserveBranch).
-		PreserveBranch: task.PRNumber != nil,
+		// A delivered state is a re-spawn (reviewer or resume): keep the branch
+		// so the commits survive (see exec.Spawn.PreserveBranch). Delivery is
+		// where the task is in the graph, not whether a PR number was recorded.
+		PreserveBranch: e.wf.DeliveredStates()[task.CurrentState],
 	}
 	h, err := e.backend.Spawn(ctx, sp)
 	if err != nil {
@@ -1223,16 +1257,16 @@ func (e *Engine) spawn(ctx context.Context, task *store.Task, role string, st co
 }
 
 // agentTask builds the context file + single-line kickoff for a spawned agent. A
-// state whose agent.done transition evaluates a decision gets a triage task
-// (rubric + issue, no PR) when no PR exists yet, or a reviewer task (rubric, PR
-// pointer, and the task text) once a PR is present — each produces a verdict
-// file. Otherwise the agent is an implementer and gets the issue.
+// state whose agent.done transition evaluates a decision gets a reviewer task
+// (rubric, the handed-over change, and the task text) in a delivered state, or
+// a triage task (rubric + issue) before that. Each produces a verdict file.
+// Otherwise the agent is an implementer and gets the issue.
 func (e *Engine) agentTask(ctx context.Context, task *store.Task, st config.State, r config.Role) (taskFile, kickoff string, err error) {
 	if dec := decisionForState(st); dec != "" {
-		if task.PRNumber == nil {
-			return e.triageTask(ctx, task, dec) // pipeline-entry decision: rubric + issue
+		if e.wf.DeliveredStates()[task.CurrentState] {
+			return e.reviewerTask(ctx, task, dec)
 		}
-		return e.reviewerTask(ctx, task, dec) // review decision: rubric + PR pointer + task text
+		return e.triageTask(ctx, task, dec)
 	}
 	if st.Entry != nil && st.Entry.Resume != "" {
 		return e.feedbackTask(task, st.Entry.With)
@@ -1260,13 +1294,12 @@ func (e *Engine) writeTaskFile(ctx context.Context, task *store.Task) (string, e
 }
 
 // kickoff builds the single-line kickoff that points the agent at the task file.
+// A role's own kickoff wins over the handover's default line.
 func (e *Engine) kickoff(r config.Role, task *store.Task, taskFile string) string {
 	if r.Kickoff != "" {
 		return r.Kickoff
 	}
-	return fmt.Sprintf(
-		"Read the task in %s and implement it on this branch (%s). Then commit, run 'git push -u origin %s', and open a PR with 'gh pr create --fill --base %s'. Stop when the PR is open.",
-		taskFile, task.Branch, task.Branch, e.base)
+	return e.delivery.kickoff(taskFile, task.Branch, e.base)
 }
 
 // reconcile re-resolves a task's volatile pane and short-circuits to the goal if
@@ -1398,27 +1431,29 @@ func (e *Engine) isSettled(state string) bool {
 	return state == CancelState || e.isTerminal(state)
 }
 
-// headBaseline captures the PR head SHA the task is entering its new state with,
-// so a github_commits gate can later ask whether anything was committed since.
+// headBaseline captures the artifact head the task is entering its new state
+// with, so a github_commits gate can later ask whether anything was committed
+// since. With a pull request that is the PR head; without one it is the local
+// branch head.
 //
 // It is only read for states that actually evaluate such a gate: every other
 // transition — including the detached, time-bounded writes that settle a cancel
-// or a reaped drive — must not pay for a GitHub round trip it will never use.
+// or a reaped drive — must not pay for a round trip it will never use.
 //
 // Best-effort by design. A read failure yields "" (unknown), which the gate
 // treats as "cannot answer" and passes, degrading to the pre-gate behavior rather
-// than escalating a task because GitHub was briefly unreachable.
+// than escalating a task because the read was briefly unreachable.
 func (e *Engine) headBaseline(ctx context.Context, task *store.Task) string {
-	if task.PRNumber == nil || !e.stateGatesOnCommits(task.CurrentState) {
+	if !e.stateGatesOnCommits(task.CurrentState) {
 		return ""
 	}
-	status, err := e.gh.PRStatus(ctx, e.repoDir, *task.PRNumber)
+	head, err := e.artifactOf(task).head(ctx, nil)
 	if err != nil {
 		e.log.Warn("could not record head baseline for this state; commit-movement gate will pass",
 			"task", task.ID, "state", task.CurrentState, "err", err)
 		return ""
 	}
-	return status.HeadSHA
+	return head
 }
 
 // stateGatesOnCommits reports whether any transition out of state evaluates a

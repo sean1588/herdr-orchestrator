@@ -629,6 +629,7 @@ func TestStopLevel(t *testing.T) {
 		{"neither key", Policies{}, StopAtPR},
 		{"dry_run true", Policies{DryRun: &dryTrue}, StopAtPR},
 		{"dry_run false", Policies{DryRun: &dryFalse}, StopAtMerge},
+		{"stop_after branch", Policies{StopAfter: StopAtBranch}, StopAtBranch},
 		{"stop_after pr", Policies{StopAfter: StopAtPR}, StopAtPR},
 		{"stop_after merge", Policies{StopAfter: StopAtMerge}, StopAtMerge},
 	}
@@ -652,6 +653,8 @@ func TestStopAfter_RejectsBothKeys(t *testing.T) {
 		{"agree on merge", "merge", "false"},
 		{"disagree, stop at pr", "pr", "false"},
 		{"disagree, stop at merge", "merge", "true"},
+		{"branch with dry_run", "branch", "true"},
+		{"branch with dry_run false", "branch", "false"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -680,7 +683,7 @@ states:
 }
 
 func TestStopAfter_RejectsUnknownValues(t *testing.T) {
-	for _, v := range []string{"branch", "nonsense"} {
+	for _, v := range []string{"halt", "nonsense"} {
 		t.Run(v, func(t *testing.T) {
 			yaml := `
 version: 0
@@ -700,5 +703,71 @@ states:
 				t.Errorf("error = %v, want it to name stop_after", err)
 			}
 		})
+	}
+}
+
+func TestLoad_StopAfterBranch(t *testing.T) {
+	wf, _, err := mustParse(t, `
+version: 0
+name: t
+entry_state: done
+policies:
+  stop_after: branch
+states:
+  done: { terminal: success }
+`)
+	if err != nil {
+		t.Fatalf("stop_after: branch should load, got %v", err)
+	}
+	if wf.Policies.StopLevel() != StopAtBranch {
+		t.Errorf("StopLevel() = %q, want %q", wf.Policies.StopLevel(), StopAtBranch)
+	}
+	if !wf.Policies.WithholdsPR() {
+		t.Error("WithholdsPR() = false, want true")
+	}
+	if !wf.Policies.WithholdsMerge() {
+		t.Error("WithholdsMerge() = false, want true")
+	}
+}
+
+func TestWithholdsPR(t *testing.T) {
+	dryTrue := true
+	dryFalse := false
+	cases := []struct {
+		name string
+		p    Policies
+		want bool
+	}{
+		{"branch", Policies{StopAfter: StopAtBranch}, true},
+		{"pr", Policies{StopAfter: StopAtPR}, false},
+		{"merge", Policies{StopAfter: StopAtMerge}, false},
+		{"dry_run true", Policies{DryRun: &dryTrue}, false},
+		{"dry_run false", Policies{DryRun: &dryFalse}, false},
+		{"unset", Policies{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.p.WithholdsPR(); got != tc.want {
+				t.Errorf("WithholdsPR() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeliveredStates_DefaultPipeline(t *testing.T) {
+	wf, _, err := Load("../../examples/default-pipeline.yaml")
+	if err != nil {
+		t.Fatalf("load examples/default-pipeline.yaml: %v", err)
+	}
+	got := wf.DeliveredStates()
+	for _, name := range []string{"pr_open", "changes_requested", "approved", "blocked_on_gate", "merging"} {
+		if !got[name] {
+			t.Errorf("DeliveredStates missing %q: %v", name, got)
+		}
+	}
+	for _, name := range []string{"intake", "queued", "implementing"} {
+		if got[name] {
+			t.Errorf("DeliveredStates contains %q", name)
+		}
 	}
 }

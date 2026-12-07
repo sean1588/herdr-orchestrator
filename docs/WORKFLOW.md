@@ -37,15 +37,20 @@ rejected):
 | `decisions` | Constrained judgment hooks with a closed set of `verdicts`. |
 | `states` | The nodes of the state graph (below). |
 
-**`policies`** — `max_concurrent_tasks`, `dry_run`, `circuit_breaker`,
+**`policies`** — `max_concurrent_tasks`, `stop_after`, `circuit_breaker`,
 `retry_caps` (a per-state cap map, `state_name: N`), the liveness bounds
 `no_progress_timeout` / `blocked_timeout` / `drive_deadline`, and `execution`
 (`backend: herdr|local|container`, `run_as: root|non_root`, `sandbox: bool`).
+`stop_after` is how far a drive goes. `branch` implements and reviews on a
+local branch (`agent/issue-<key>`); nothing is pushed and no PR is opened.
+`pr` opens a PR, reviews it, waits for the merge gates, and stops before the
+merge. `merge` merges it. `dry_run` is the deprecated alias (`true` is `pr`,
+`false` is `merge`); setting both is an error.
 The engine reads these: `retry_caps` bounds per-state retries and is validated,
-`dry_run` gates the real merge, the three bounds below keep work from wedging,
-and `max_concurrent_tasks` bounds the daemon's concurrency (R2).
-`circuit_breaker` and the finer `execution` knobs (`sandbox`) are parsed but not
-yet enforced.
+`stop_after` gates the pull request and the real merge, the three bounds below
+keep work from wedging, and `max_concurrent_tasks` bounds the daemon's
+concurrency (R2). `circuit_breaker` and the finer `execution` knobs (`sandbox`)
+are parsed but not yet enforced.
 
 #### Liveness bounds
 

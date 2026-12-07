@@ -3,7 +3,7 @@ name: setup-orchestrator
 description: >-
   Install and configure herdr-orchestrator for a target GitHub repo and start
   its daemon: prerequisites (herdr, gh, the agent CLI), the orchestratord
-  binary, the run directory, the source and auto-merge questions,
+  binary, the run directory, the source question and how far each task goes,
   doctor until green, daemon in its own herdr pane, MCP registered. Idempotent —
   checks before it changes anything. Use when asked to set up, install, or
   configure the orchestrator, and as step 1 of /start.
@@ -28,7 +28,7 @@ registered, and a short summary of where everything lives.
   Nothing here needs `sudo`; everything goes under `~/.local/bin` or the Go
   bin dir.
 - **The questions with a real trade-off are where tasks come from** (step 6)
-  **and auto-merge** (step 7). Ask each in outcomes, never in flag names.
+  **and how far each task goes** (step 7). Ask each in outcomes, never in key names.
 
 Paths used below. `<clone>` is this repo's checkout (you are in it).
 `<name>` is the target repo's name. `<run-dir>` is the run directory: if
@@ -209,23 +209,28 @@ every `roles.*.launch` in `pipeline.yaml` to its `launch` line. Run
 Carry the choice to step 9 as `SOURCE=github_issues` or
 `SOURCE=local_backlog`.
 
-## 7. The auto-merge question
+## 7. How far each task goes
 
 Ask, in these words:
 
-> When a PR has passed review and CI, should the orchestrator **merge it
-> itself**, or **stop just short** and leave every merge to you?
+> How far should the orchestrator go on its own with each task? **Stop at a reviewed local branch** (nothing is pushed, no PR), **open a PR and stop before merging**, or **merge it itself**?
 >
-> Stopping short is safe for a first look but it is not "merge later": a task
-> that stops short is finished as far as the orchestrator is concerned, and you
-> merge that PR by hand.
+> Whichever you pick, a task that stops short is finished as far as the orchestrator is concerned. From a local branch you can ask for the PR later; a PR that stopped before the merge you merge by hand.
 
-- Merge itself → set `dry_run: false` in `<run-dir>/pipeline.yaml`.
-- Stop short → leave `dry_run: true`.
+Map the answer onto `stop_after` in `<run-dir>/pipeline.yaml`:
 
-Write a one-line comment above the setting with the date and the user's
-answer, so the next reader knows it was chosen, not defaulted. Re-run
-`validate`.
+- Stop at a reviewed local branch → `stop_after: branch`
+- Open a PR and stop before merging → `stop_after: pr`
+- Merge it itself → `stop_after: merge`
+
+If the file has a `dry_run` line (an older run directory), replace that line.
+Never leave both: setting both is an error. Write a one-line comment above the
+setting with the date and the user's answer, so the next reader knows it was
+chosen, not defaulted. Re-run `validate`.
+
+At `branch` the trust step (5) and the unattended-permissions step (8) are
+unchanged. A role with its own `kickoff:` must not tell the agent to push:
+that string replaces the default kickoff, which already says not to push.
 
 ## 8. doctor, until green
 
@@ -279,13 +284,16 @@ claude mcp add --transport http orchestrator http://127.0.0.1:<port>/mcp
 
 Write `<run-dir>/run.env` with `REPO=<owner>/<name>`,
 `REPO_DIR=<repo-dir>`, `BASE=<base>`, `PORT=<port>`, `PANE=$PANE`,
-`DRY_RUN=<true|false>`, `SOURCE=github_issues|local_backlog`, and
+`STOP_AFTER=<branch|pr|merge>`, `SOURCE=github_issues|local_backlog`, and
 `PERMISSIONS_ADDED=<yes|no>`, so the other skills
 and a later session can find the run without asking. When the run already
-existed, set `SOURCE` from the source `type` in `pipeline.yaml`.
+existed, set `SOURCE` from the source `type` in `pipeline.yaml`. A `run.env`
+with only `DRY_RUN` is an older run: `true` is `pr` and `false` is `merge`.
+Write `STOP_AFTER` in its place.
 
 ## 10. Hand back
 
-Report, in under ten lines: repo, `<run-dir>`, daemon pane and port, whether
-it merges on its own, and anything the user must undo later (the permissions
-list). Then return to `/start` step 2.
+Report, in under ten lines: repo, `<run-dir>`, daemon pane and port, which of
+the three was chosen (a reviewed local branch, a PR that stops before the
+merge, or the merge itself), and anything the user must undo later (the
+permissions list). Then return to `/start` step 2.

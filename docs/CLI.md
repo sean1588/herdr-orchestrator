@@ -79,8 +79,10 @@ The daemon runs the cheap subset at startup and refuses to start on a failure
   `init --repo`). `run` drives the `--issue` number you pass directly; the
   `daemon` instead polls the source `select:` label (`agent-ready`).
 
-Drive one issue through the pipeline (to `merged`, or `merging` under the shipped
-`dry_run: true`):
+Drive one issue through the pipeline. `stop_after` is how far it goes:
+`branch` halts in `approved` before a pull request, `pr` (the shipped default)
+halts at `merging` before the merge, and `merge` reaches `merged`. `dry_run`
+is the deprecated alias (`true` is `pr`, `false` is `merge`).
 
 ```sh
 orchestratord run \
@@ -91,8 +93,9 @@ orchestratord run \
   --db ./orchestrator.db          # optional; defaults to ./orchestrator.db
 ```
 
-Exit code is `0` when the task reaches `merged` (a real merge) or halts at
-`merging` (a dry run withheld the merge), non-zero otherwise (e.g. `escalated`).
+Exit code is `0` when the task reaches `merged` or halts at `merging`
+(`stop_after: pr` withheld the merge), non-zero otherwise (e.g. `escalated`,
+or the `approved` halt at `stop_after: branch`).
 Task state and a per-transition audit log persist in the `--db` SQLite file. Two
 more optional flags are accepted: `--worktrees-dir` (parent dir for the per-task
 git worktrees; defaults to `<repo>/.orchestrator/worktrees`) and `--task-dir` (where task
@@ -138,6 +141,7 @@ non-loopback address.
 | `cancel_task` | `key` | cancel the running drive; it settles to `cancelled` |
 | `enqueue_task` | `key` | (re-)drive a task by its source key: a cancelled or escalated task starts over; idempotent if running; refused if merged or closed |
 | `message_task` | `key`, `text` | submit one line at a running agent's idle prompt (verified like the kickoff; never into a dialog) |
+| `promote_task` | `key` | push the branch and open the pull request for a task whose `awaiting` is `open_pr`, then run its merge gates and halt before the merge. Refuses a task that is not waiting on that step |
 
 `key` is the opaque source key (`"42"` for GitHub issue 42). The integer argument `issue` is still accepted when `key` is absent, and task views and webhook payloads still emit `issue` for numeric keys. Both are deprecated.
 
@@ -158,14 +162,14 @@ and a concrete recommended action.
 An escalated task is stopped, not finished, so the recommendation is always "fix
 the cause, then re-drive it with `enqueue_task`", never "retry it" unchanged. A
 re-drive keeps the workflow snapshot the task started under, so a cause fixed in
-the workflow itself (a longer timeout, `dry_run`, the graph) needs a new issue.
+the workflow itself (a longer timeout, `stop_after`, the graph) needs a new issue.
 
 **Event log.** `--event-log <path>` appends every event as JSON Lines —
 transitions, spawns, gate evaluations, decisions, agent status changes,
 escalations — so a supervisor can `tail -f | jq` instead of scraping the daemon's
 terminal pane. It appends across restarts.
 
-**Control semantics.** `cancel_task` / `enqueue_task` are
+**Control semantics.** `cancel_task`, `enqueue_task`, and `promote_task` are
 **dispatch-acknowledged, not completion-acknowledged**: the tool confirms the
 command reached the scheduler and was actionable, then returns. Observe the
 result — a `cancelled` state, a new PR — via `get_task` / `get_audit`. A
@@ -193,4 +197,4 @@ curl -s 127.0.0.1:7777/mcp -d \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_task","arguments":{"key":"42"}}}'
 ```
 
-Whenever `--mcp-listen` is set, the same listener serves a read-only task dashboard at `http://<mcp-listen>/ui/`. The page polls `list_tasks` and opens a row into that task's `get_audit` history. It does not cancel, enqueue, or message.
+Whenever `--mcp-listen` is set, the same listener serves a read-only task dashboard at `http://<mcp-listen>/ui/`. The page polls `list_tasks` and opens a row into that task's `get_audit` history. It does not cancel, enqueue, message, or promote.

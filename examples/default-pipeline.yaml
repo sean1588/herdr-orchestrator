@@ -10,9 +10,12 @@ entry_state: intake
 
 policies:
   max_concurrent_tasks: 4
-  # dry_run withholds the real merge: tasks halt at `merging` as a success.
-  # Flip to false once a supervised dry pass looks right.
-  dry_run: true
+  # How far a drive goes on its own:
+  #   branch: implement and review on a local branch (agent/issue-<key>); nothing is pushed and no PR is opened.
+  #   pr: open a PR, review it, wait for the merge gates, stop before the merge.
+  #   merge: merge it.
+  # dry_run is the deprecated alias. Setting both is an error.
+  stop_after: pr
   circuit_breaker: false
   retry_caps:
     changes_requested: 3

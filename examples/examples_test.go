@@ -44,6 +44,22 @@ func TestEmbeddedExampleIsValidAndExecutable(t *testing.T) {
 	}
 }
 
+// The example names stop_after itself. On the old file, pr is reached only
+// through dry_run: true, which leaves StopAfter empty and DryRun set.
+func TestEmbeddedExampleSetsStopAfter(t *testing.T) {
+	path := writeFS(t, t.TempDir())
+	wf, _, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if wf.Policies.StopAfter != config.StopAtPR {
+		t.Errorf("StopAfter = %q, want %q", wf.Policies.StopAfter, config.StopAtPR)
+	}
+	if wf.Policies.DryRun != nil {
+		t.Errorf("DryRun = %v, want nil", *wf.Policies.DryRun)
+	}
+}
+
 func TestEmbeddedExampleContainsPlaceholders(t *testing.T) {
 	data, err := FS.ReadFile("default-pipeline.yaml")
 	if err != nil {

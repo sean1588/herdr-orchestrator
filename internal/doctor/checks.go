@@ -371,10 +371,11 @@ const mergeFix = "either remove the requirement (drop required approvals — Git
 // base lets a task pass every signal from triage to the merge gate and then
 // fail at `gh pr merge --squash` — the worst possible moment on a first run.
 //
-// A blocker fails only when the daemon would actually merge (dry_run: false);
-// under dry_run nothing merges yet, so it is said, not refused. Classic
-// protection that cannot be read is a warning: like a pane that cannot be read,
-// a missing admin scope must never be what stops the daemon.
+// A blocker fails only when the daemon would actually merge (stop_after: merge,
+// aliased by dry_run: false). When the merge is withheld nothing merges yet, so
+// it is said, not refused. Classic protection that cannot be read is a warning:
+// like a pane that cannot be read, a missing admin scope must never be what
+// stops the daemon.
 func checkGHMergeAllowed(ctx context.Context, env Env) Result {
 	const name = "gh-merge-allowed"
 	if env.RepoSlug == "" || env.Workflow == nil {
@@ -387,7 +388,7 @@ func checkGHMergeAllowed(ctx context.Context, env Env) Result {
 	}
 	if len(blockers) > 0 {
 		detail := fmt.Sprintf("a squash merge into %s would be refused: %s", target, strings.Join(blockers, "; "))
-		if env.Workflow.Policies.DryRunEnabled() {
+		if env.Workflow.Policies.WithholdsMerge() {
 			return warn(name, detail+" (dry_run is on, so nothing merges yet)", mergeFix)
 		}
 		return fail(name, detail, mergeFix)

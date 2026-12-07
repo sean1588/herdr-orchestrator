@@ -35,9 +35,10 @@ func shippedConfig(t *testing.T) string {
 }
 
 // The bug this file exists for: the daemon re-drives in-flight tasks against
-// --config, so flipping dry_run in the file and restarting used to make tasks
-// already parked in `merging` perform a real merge. dry_run's whole job is to
-// withhold a side effect, so it must keep applying to work already in flight.
+// --config, so flipping the stop point (policies.stop_after, aliased by dry_run)
+// in the file and restarting used to make tasks already parked in `merging`
+// perform a real merge. The setting's whole job is to withhold a side effect, so
+// it must keep applying to work already in flight.
 func TestRun_HonorsSnapshotDryRun_OverEditedConfig(t *testing.T) {
 	st := newStore(t)
 	gh := &fakeGH{}

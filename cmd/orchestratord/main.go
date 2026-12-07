@@ -452,7 +452,7 @@ func cmdRun(args []string) int {
 		return 1
 	}
 	fmt.Printf("issue %d -> %s\n", *issue, final)
-	// merged = real merge; merging = dry-run halt (policies.dry_run withheld it).
+	// merged = real merge; merging = halt (policies.stop_after withheld it; dry_run is the alias).
 	switch final {
 	case "merged", "merging":
 		return 0
@@ -682,14 +682,15 @@ func terminalStates(wf *config.Workflow) map[string]bool {
 }
 
 // settledStates returns the state names at which the daemon must stop re-driving
-// an issue: every terminal state, plus — when dry_run is enabled — any merge_pr
-// side-effecting state. dry_run (default-on) deliberately halts the engine at the
-// merge gate ("merging"), a NON-terminal state; without treating that as settled,
-// a completed issue would be re-driven on every poll (unbounded audit growth).
+// an issue: every terminal state, plus — when the workflow withholds the merge
+// (policies.stop_after is pr; dry_run is the alias) — any merge_pr side-effecting
+// state. The default deliberately halts the engine at the merge gate ("merging"),
+// a NON-terminal state; without treating that as settled, a completed issue would
+// be re-driven on every poll (unbounded audit growth).
 func settledStates(wf *config.Workflow) map[string]bool {
 	out := terminalStates(wf)      // fresh map; safe to extend
 	out[engine.CancelState] = true // an operator-cancelled task is terminal (daemon-owned)
-	if wf.Policies.DryRunEnabled() {
+	if wf.Policies.WithholdsMerge() {
 		for name, s := range wf.States {
 			if s.Entry != nil && s.Entry.Action == "merge_pr" {
 				out[name] = true

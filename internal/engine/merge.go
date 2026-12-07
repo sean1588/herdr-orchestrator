@@ -9,13 +9,14 @@ import (
 )
 
 // runMergeAction performs the merging state's merge_pr entry. It honors
-// policies.dry_run (default-on): a dry run logs the intended merge and halts at
-// merging without touching GitHub (the side effect is withheld, so pr.merged
-// never fires). A real run squash-merges, verifies the PR is MERGED
+// policies.stop_after (default pr; dry_run is the deprecated alias): a drive
+// that stops at pr logs the intended merge and halts at merging without
+// touching GitHub (the side effect is withheld, so pr.merged never fires). A
+// drive that stops at merge squash-merges, verifies the PR is MERGED
 // (authoritative), then fires pr.merged -> merged.
 //
 // This is the one side-effecting action; the validator guarantees merging is
-// reachable only through a gate, and dry_run gates the side effect itself.
+// reachable only through a gate, and stop_after gates the side effect itself.
 func (e *Engine) runMergeAction(ctx context.Context, task *store.Task, st config.State) (next, trigger, result string, err error) {
 	if st.Entry.Action != "merge_pr" {
 		return "", "", "", fmt.Errorf("state %q: unsupported entry.action %q", task.CurrentState, st.Entry.Action)
@@ -25,8 +26,8 @@ func (e *Engine) runMergeAction(ctx context.Context, task *store.Task, st config
 	}
 	pr := *task.PRNumber
 
-	if e.wf.Policies.DryRunEnabled() {
-		e.log.Info("dry-run: would merge PR (set policies.dry_run: false to merge)", "task", task.ID, "pr", pr)
+	if e.wf.Policies.WithholdsMerge() {
+		e.log.Info("dry-run: would merge PR (set policies.stop_after: merge to merge)", "task", task.ID, "pr", pr)
 		return "", "dry_run", "would_merge", nil // halt at merging
 	}
 

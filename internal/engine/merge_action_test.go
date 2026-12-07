@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sean1588/herdr-orchestrator/internal/config"
 	"github.com/sean1588/herdr-orchestrator/internal/github"
 )
 
@@ -33,6 +34,46 @@ func TestMerging_DryRun_HaltsWithoutMerging(t *testing.T) {
 	}
 	if !hasAudit(auditFor(t, st, task.ID), "merging", "merging", "dry_run", "would_merge") {
 		t.Error("missing dry-run audit row")
+	}
+}
+
+// stop_after is the setting dry_run aliases. pr halts at the merge_pr state
+// with the audit row operators already read; merge performs the merge.
+func TestMerging_StopAfter(t *testing.T) {
+	cases := []struct {
+		stop      string
+		wantFinal string
+		merges    int
+		from, to  string
+		trigger   string
+		result    string
+	}{
+		{config.StopAtPR, "merging", 0, "merging", "merging", "dry_run", "would_merge"},
+		{config.StopAtMerge, "merged", 1, "merging", "merged", "pr.merged", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.stop, func(t *testing.T) {
+			st := newStore(t)
+			gh := &fakeGH{}
+			e := newEngine(t, st, &fakeBackend{}, gh, 5*time.Second)
+			e.wf.Policies.DryRun = nil
+			e.wf.Policies.StopAfter = tc.stop
+			task := seedAt(t, st, "merging", 42, nil)
+
+			final, err := e.drive(context.Background(), task)
+			if err != nil {
+				t.Fatalf("drive: %v", err)
+			}
+			if final != tc.wantFinal {
+				t.Fatalf("final = %q, want %q", final, tc.wantFinal)
+			}
+			if gh.merges != tc.merges {
+				t.Errorf("Merge calls = %d, want %d", gh.merges, tc.merges)
+			}
+			if !hasAudit(auditFor(t, st, task.ID), tc.from, tc.to, tc.trigger, tc.result) {
+				t.Errorf("missing audit %s->%s %s/%s", tc.from, tc.to, tc.trigger, tc.result)
+			}
+		})
 	}
 }
 

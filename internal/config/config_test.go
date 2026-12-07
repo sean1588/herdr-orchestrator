@@ -594,3 +594,111 @@ func TestAnalyze_DefaultPipeline_ClassifiesNodesAndCycle(t *testing.T) {
 		t.Errorf("SCC for pr_open = %v, want multi-node incl. changes_requested", cyc)
 	}
 }
+
+// stop_after is the ordered setting; dry_run is its deprecated alias. A workflow
+// that names only stop_after: merge must load — the schema used to reject the key.
+func TestLoad_StopAfterMerge(t *testing.T) {
+	wf, _, err := mustParse(t, `
+version: 0
+name: t
+entry_state: done
+policies:
+  stop_after: merge
+states:
+  done: { terminal: success }
+`)
+	if err != nil {
+		t.Fatalf("stop_after: merge should load, got %v", err)
+	}
+	if wf.Policies.StopLevel() != StopAtMerge {
+		t.Errorf("StopLevel() = %q, want %q", wf.Policies.StopLevel(), StopAtMerge)
+	}
+	if wf.Policies.WithholdsMerge() {
+		t.Error("WithholdsMerge() = true, want false")
+	}
+}
+
+func TestStopLevel(t *testing.T) {
+	dryTrue := true
+	dryFalse := false
+	cases := []struct {
+		name string
+		p    Policies
+		want string
+	}{
+		{"neither key", Policies{}, StopAtPR},
+		{"dry_run true", Policies{DryRun: &dryTrue}, StopAtPR},
+		{"dry_run false", Policies{DryRun: &dryFalse}, StopAtMerge},
+		{"stop_after pr", Policies{StopAfter: StopAtPR}, StopAtPR},
+		{"stop_after merge", Policies{StopAfter: StopAtMerge}, StopAtMerge},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.p.StopLevel(); got != tc.want {
+				t.Errorf("StopLevel() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStopAfter_RejectsBothKeys(t *testing.T) {
+	const want = "policies: set stop_after or dry_run, not both (dry_run: true is stop_after: pr; dry_run: false is stop_after: merge)"
+	cases := []struct {
+		name      string
+		stopAfter string
+		dryRun    string
+	}{
+		{"agree on pr", "pr", "true"},
+		{"agree on merge", "merge", "false"},
+		{"disagree, stop at pr", "pr", "false"},
+		{"disagree, stop at merge", "merge", "true"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			yaml := `
+version: 0
+name: t
+entry_state: done
+policies:
+  stop_after: ` + tc.stopAfter + `
+  dry_run: ` + tc.dryRun + `
+states:
+  done: { terminal: success }
+`
+			_, _, err := mustParse(t, yaml)
+			errs := semErrors(t, err)
+			if !containsSubstr(errs, want) {
+				t.Errorf("errors = %v, want %q", errs, want)
+			}
+			for _, key := range []string{"stop_after", "dry_run"} {
+				if !containsSubstr(errs, key) {
+					t.Errorf("error should name %s, got %v", key, errs)
+				}
+			}
+		})
+	}
+}
+
+func TestStopAfter_RejectsUnknownValues(t *testing.T) {
+	for _, v := range []string{"branch", "nonsense"} {
+		t.Run(v, func(t *testing.T) {
+			yaml := `
+version: 0
+name: t
+entry_state: done
+policies:
+  stop_after: ` + v + `
+states:
+  done: { terminal: success }
+`
+			_, _, err := mustParse(t, yaml)
+			var ve *ValidationErrors
+			if !errors.As(err, &ve) || ve.Stage != "schema" {
+				t.Fatalf("stop_after: %s: expected a schema error, got %v", v, err)
+			}
+			if !strings.Contains(err.Error(), "stop_after") {
+				t.Errorf("error = %v, want it to name stop_after", err)
+			}
+		})
+	}
+}

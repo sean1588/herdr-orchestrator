@@ -30,7 +30,7 @@
       "additionalProperties": false,
       "properties": {
         "max_concurrent_tasks": { "type": "integer", "minimum": 1 },
-        "stop_after": { "type": "string", "enum": ["pr", "merge"] },
+        "stop_after": { "type": "string", "enum": ["branch", "pr", "merge"] },
         "dry_run": { "type": "boolean" },
         "circuit_breaker": { "type": "boolean" },
         "retry_caps": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },

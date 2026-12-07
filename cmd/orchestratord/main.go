@@ -51,6 +51,7 @@ import (
 	"github.com/sean1588/herdr-orchestrator/internal/engine"
 	"github.com/sean1588/herdr-orchestrator/internal/eventlog"
 	"github.com/sean1588/herdr-orchestrator/internal/exec"
+	"github.com/sean1588/herdr-orchestrator/internal/git"
 	"github.com/sean1588/herdr-orchestrator/internal/github"
 	"github.com/sean1588/herdr-orchestrator/internal/mcp"
 	"github.com/sean1588/herdr-orchestrator/internal/notify"
@@ -392,6 +393,7 @@ func (cf commonFlags) wire(ctx context.Context) (*wired, error) {
 		WorkflowSource: raw,
 		Backend:        backend,
 		PullRequests:   gh,
+		Git:            git.New(runner),
 		Source:         issues,
 		Store:          st,
 		RepoDir:        absRepo,

@@ -35,7 +35,10 @@ type SchedulerOf[K ~int | ~string] struct {
 	List        func(ctx context.Context) ([]K, error)                  // discover candidate issues
 	Disposition func(ctx context.Context, issue K) (Disposition, error) // whether the issue's task is open, stopped, or finished
 	RunTask     func(ctx context.Context, issue K) error                // drive one issue to completion
-	SeedFrom    func(ctx context.Context) ([]K, error)                  // non-settled issues to resume at startup
+	// PromoteTask opens the pull request a branch-halted task is waiting on
+	// and drives it. It rides the same work item as RunTask.
+	PromoteTask func(ctx context.Context, issue K) error
+	SeedFrom    func(ctx context.Context) ([]K, error) // non-settled issues to resume at startup
 	Interval    time.Duration
 	Workers     int
 	Log         *slog.Logger
@@ -88,7 +91,15 @@ type cmdKind int
 const (
 	cmdEnqueue cmdKind = iota
 	cmdCancel
+	cmdPromote
 )
+
+// workItem is one claim on the single work channel. run is the function the
+// worker calls for this claim: RunTask for a drive, PromoteTask for a promote.
+type workItem[K ~int | ~string] struct {
+	key K
+	run func(context.Context, K) error
+}
 
 type command[K ~int | ~string] struct {
 	kind  cmdKind
@@ -114,6 +125,14 @@ func (s *SchedulerOf[K]) Enqueue(ctx context.Context, issue K) error {
 // Satisfies the MCP control surface.
 func (s *SchedulerOf[K]) Cancel(ctx context.Context, issue K) error {
 	return s.submit(ctx, command[K]{kind: cmdCancel, issue: issue})
+}
+
+// Promote runs PromoteTask for an issue. It takes the same in-flight claim as
+// Enqueue, so a key already being driven is not started a second time, and it
+// skips the Disposition check: a withheld task is settled, and that is the
+// task an operator promotes.
+func (s *SchedulerOf[K]) Promote(ctx context.Context, issue K) error {
+	return s.submit(ctx, command[K]{kind: cmdPromote, issue: issue})
 }
 
 // submit sends a command to the poller and waits for its reply, honoring ctx so
@@ -153,7 +172,7 @@ func (s *SchedulerOf[K]) Serve(ctx context.Context) error {
 	if s.Now == nil {
 		s.Now = time.Now
 	}
-	work := make(chan K, queueDepth)
+	work := make(chan workItem[K], queueDepth)
 	inflight := &inflightSet[K]{m: map[K]*driveHandle{}}
 
 	var wg sync.WaitGroup
@@ -161,18 +180,20 @@ func (s *SchedulerOf[K]) Serve(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for issue := range work {
+			for item := range work {
 				// Derive a per-issue context and arm the inflight entry with its
 				// cancel func, so a control cancel can interrupt this one drive.
 				// Cancelling with ErrOperatorCancel makes the drive settle; the
 				// parent ctx cancels it too on daemon shutdown.
 				runCtx, cancel := context.WithCancelCause(ctx)
-				inflight.arm(issue, cancel, s.Now())
-				if err := s.RunTask(runCtx, issue); err != nil {
-					s.Log.Warn("run task failed", "issue", issue, "err", err)
+				inflight.arm(item.key, cancel, s.Now())
+				if item.run == nil {
+					s.Log.Error("queued work has no run function", "issue", item.key)
+				} else if err := item.run(runCtx, item.key); err != nil {
+					s.Log.Warn("run task failed", "issue", item.key, "err", err)
 				}
-				cancel(nil)            // release the context
-				inflight.remove(issue) // clears the cancel func; allows re-discovery next poll
+				cancel(nil)               // release the context
+				inflight.remove(item.key) // clears the cancel func; allows re-discovery next poll
 			}
 		}()
 	}
@@ -261,7 +282,7 @@ func (s *SchedulerOf[K]) startReaper(ctx context.Context, inflight *inflightSet[
 // suspended blocked_on_gate wait) is resumed; enqueue's inflight and Disposition
 // checks keep it from racing a task already being driven or one that has since
 // settled.
-func (s *SchedulerOf[K]) seed(ctx context.Context, work chan K, inflight *inflightSet[K]) {
+func (s *SchedulerOf[K]) seed(ctx context.Context, work chan workItem[K], inflight *inflightSet[K]) {
 	if s.SeedFrom == nil {
 		return
 	}
@@ -276,7 +297,7 @@ func (s *SchedulerOf[K]) seed(ctx context.Context, work chan K, inflight *inflig
 // enqueue adds issues that are neither in-flight nor settled (Stopped or
 // Finished). It never blocks: a full channel means the issue is skipped and
 // re-discovered next poll.
-func (s *SchedulerOf[K]) enqueue(ctx context.Context, work chan K, inflight *inflightSet[K], issues []K) {
+func (s *SchedulerOf[K]) enqueue(ctx context.Context, work chan workItem[K], inflight *inflightSet[K], issues []K) {
 	for _, issue := range issues {
 		if inflight.has(issue) {
 			continue
@@ -295,7 +316,7 @@ func (s *SchedulerOf[K]) enqueue(ctx context.Context, work chan K, inflight *inf
 			continue
 		}
 		select {
-		case work <- issue:
+		case work <- workItem[K]{key: issue, run: s.RunTask}:
 		default:
 			inflight.remove(issue) // channel full; retry next poll
 		}
@@ -306,10 +327,12 @@ func (s *SchedulerOf[K]) enqueue(ctx context.Context, work chan K, inflight *inf
 // so an enqueue keeps Serve the single sender on the work channel, and a cancel
 // reads the inflight set without a second owner. The reply channel is buffered,
 // so this never blocks on a caller that has already given up (a cancelled request).
-func (s *SchedulerOf[K]) handleCommand(ctx context.Context, c command[K], work chan K, inflight *inflightSet[K]) {
+func (s *SchedulerOf[K]) handleCommand(ctx context.Context, c command[K], work chan workItem[K], inflight *inflightSet[K]) {
 	switch c.kind {
 	case cmdEnqueue:
 		c.reply <- s.enqueueOne(ctx, work, inflight, c.issue)
+	case cmdPromote:
+		c.reply <- s.promoteOne(work, inflight, c.issue)
 	case cmdCancel:
 		if inflight.cancel(c.issue, s.cancelCause) {
 			c.reply <- nil
@@ -328,7 +351,7 @@ func (s *SchedulerOf[K]) handleCommand(ctx context.Context, c command[K], work c
 // poll), a manual enqueue has no such backstop, so its disposition must be honest.
 // An already-in-flight issue is a benign success (it is being driven). A Stopped
 // issue is queued like an Open one; only a Finished one is refused.
-func (s *SchedulerOf[K]) enqueueOne(ctx context.Context, work chan K, inflight *inflightSet[K], issue K) error {
+func (s *SchedulerOf[K]) enqueueOne(ctx context.Context, work chan workItem[K], inflight *inflightSet[K], issue K) error {
 	if inflight.has(issue) {
 		return nil // already being driven
 	}
@@ -345,7 +368,29 @@ func (s *SchedulerOf[K]) enqueueOne(ctx context.Context, work chan K, inflight *
 		return nil // raced another claim; being driven
 	}
 	select {
-	case work <- issue:
+	case work <- workItem[K]{key: issue, run: s.RunTask}:
+		return nil
+	default:
+		inflight.remove(issue)
+		return fmt.Errorf("issue %v not enqueued: work queue full, retry", issue)
+	}
+}
+
+// promoteOne places an operator promote on the work channel. Unlike enqueueOne
+// it does not consult Disposition: the task it restarts is settled by
+// definition. A key that already holds a claim is left to that drive.
+func (s *SchedulerOf[K]) promoteOne(work chan workItem[K], inflight *inflightSet[K], issue K) error {
+	if s.PromoteTask == nil {
+		return fmt.Errorf("issue %v: promote is not configured", issue)
+	}
+	if inflight.has(issue) {
+		return nil
+	}
+	if !inflight.add(issue) {
+		return nil // raced another claim; being driven
+	}
+	select {
+	case work <- workItem[K]{key: issue, run: s.PromoteTask}:
 		return nil
 	default:
 		inflight.remove(issue)

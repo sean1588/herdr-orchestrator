@@ -129,21 +129,48 @@ type fakeGH struct {
 	// lookup fail.
 	remoteBranch    bool
 	remoteBranchErr error
+
+	// calls records every method, so a test can assert a path touched nothing.
+	calls []string
+	// creates records CreatePR arguments. createErr fails the call; created is
+	// what a successful call returns (default PR #42).
+	creates   []prCreate
+	createErr error
+	created   *github.PR
 }
 
+type prCreate struct{ repo, branch, base string }
+
+func (g *fakeGH) note(op string) { g.calls = append(g.calls, op) }
+
 func (g *fakeGH) FindPR(ctx context.Context, repoDir, branch string) (*github.PR, error) {
+	g.note("find")
 	return g.pr, nil
 }
+func (g *fakeGH) CreatePR(ctx context.Context, repoDir, branch, base string) (*github.PR, error) {
+	g.note("create")
+	g.creates = append(g.creates, prCreate{repoDir, branch, base})
+	if g.createErr != nil {
+		return nil, g.createErr
+	}
+	if g.created != nil {
+		return g.created, nil
+	}
+	return &github.PR{Number: 42, State: "OPEN"}, nil
+}
 func (g *fakeGH) Issue(ctx context.Context, repoDir string, n int) (*github.Issue, error) {
+	g.note("issue")
 	if g.issue != nil {
 		return g.issue, nil
 	}
 	return &github.Issue{Number: n, Title: "Test", Body: "Body"}, nil
 }
 func (g *fakeGH) ListIssues(ctx context.Context, repoDir, label string) ([]github.ListedIssue, error) {
+	g.note("list")
 	return nil, nil
 }
 func (g *fakeGH) RemoveLabel(ctx context.Context, repoDir string, number int, label string) error {
+	g.note("remove-label")
 	if g.removeLabelErr != nil {
 		return g.removeLabelErr
 	}
@@ -151,6 +178,7 @@ func (g *fakeGH) RemoveLabel(ctx context.Context, repoDir string, number int, la
 	return nil
 }
 func (g *fakeGH) PRStatus(ctx context.Context, repoDir string, pr int) (*github.PRStatus, error) {
+	g.note("status")
 	defer func() { g.statusCalls++ }()
 
 	var s github.PRStatus
@@ -178,18 +206,22 @@ func (g *fakeGH) PRStatus(ctx context.Context, repoDir string, pr int) (*github.
 	return &s, nil
 }
 func (g *fakeGH) DeleteRemoteBranch(ctx context.Context, repoDir, branch string) error {
+	g.note("delete-branch")
 	g.deletedBranches = append(g.deletedBranches, branch)
 	return g.deleteErr
 }
 func (g *fakeGH) RemoteBranchExists(ctx context.Context, repoDir, branch string) (bool, error) {
+	g.note("remote-branch")
 	return g.remoteBranch, g.remoteBranchErr
 }
 func (g *fakeGH) CloseIssue(ctx context.Context, repoDir string, number int, comment string) error {
+	g.note("close")
 	g.closedIssues = append(g.closedIssues, number)
 	g.closeComments = append(g.closeComments, comment)
 	return g.closeErr
 }
 func (g *fakeGH) Merge(ctx context.Context, repoDir string, pr int) error {
+	g.note("merge")
 	g.merges++
 	if g.mergeErr != nil {
 		return g.mergeErr

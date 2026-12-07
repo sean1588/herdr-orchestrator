@@ -14,8 +14,8 @@ import (
 	"github.com/sean1588/herdr-orchestrator/internal/proc"
 )
 
-// Local reads branch state from the repo checkout. Implementations must honor
-// ctx cancellation.
+// Local reads branch state from the repo checkout and publishes a branch when
+// an operator promotes a halted task. Implementations must honor ctx cancellation.
 type Local interface {
 	// BranchHead returns the commit refs/heads/<branch> points at, or "" when
 	// that branch does not exist.
@@ -23,6 +23,8 @@ type Local interface {
 	// CommitsAhead returns how many commits on branch are not in origin/<base>.
 	// It is 0 when the branch does not exist.
 	CommitsAhead(ctx context.Context, repoDir, base, branch string) (int, error)
+	// Push runs `git push -u origin <branch>` in repoDir.
+	Push(ctx context.Context, repoDir, branch string) error
 }
 
 // New returns a Local that shells out to git through r.
@@ -60,6 +62,13 @@ func (g localGit) CommitsAhead(ctx context.Context, repoDir, base, branch string
 		return 0, fmt.Errorf("rev-list %s: %w", rev, err)
 	}
 	return n, nil
+}
+
+func (g localGit) Push(ctx context.Context, repoDir, branch string) error {
+	if _, err := g.run.Run(ctx, repoDir, "git", "push", "-u", "origin", branch); err != nil {
+		return fmt.Errorf("git push -u origin %s: %w", branch, err)
+	}
+	return nil
 }
 
 // missingRevision reports whether git rejected the ref because it does not

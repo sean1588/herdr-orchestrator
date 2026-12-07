@@ -63,6 +63,9 @@ func (f *fakeGH) RemoteBranchExists(ctx context.Context, repoDir, branch string)
 func (f *fakeGH) CloseIssue(ctx context.Context, repoDir string, number int, comment string) error {
 	return nil
 }
+func (f *fakeGH) CreatePR(ctx context.Context, repoDir, branch, base string) (*github.PR, error) {
+	return nil, nil
+}
 
 func newStore(t *testing.T) *store.Store {
 	t.Helper()

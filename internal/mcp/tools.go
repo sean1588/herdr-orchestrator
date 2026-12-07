@@ -39,6 +39,7 @@ func toolDefs() []toolDef {
 		{"get_audit", "Get a task's audit trail (state transitions) " + byKey + ".", keySchema},
 		{"cancel_task", "Cancel the running drive for a task " + byKey + "; it settles to 'cancelled'.", keySchema},
 		{"enqueue_task", "Re-drive a task " + byKey + ". A cancelled or escalated task starts over from the entry state, unless its remote branch or an open PR from the earlier attempt still exists (delete the branch, close the PR, then enqueue again); a running one is left alone; a merged or closed one is refused.", keySchema},
+		{"promote_task", "Push the branch and open the pull request for a task halted before that step " + byKey + ", then continue through its merge gates. Refuses a task that is not waiting on that step.", keySchema},
 		{"message_task", "Send one line to a running task's agent, addressed " + byKey + ", delivered and verified like its kickoff. Use only when the agent's pane shows an idle prompt, never a dialog.", messageSchema},
 	}
 }
@@ -58,9 +59,12 @@ type TaskView struct {
 	// so a local backlog key renders as plain text.
 	IssueURL string `json:"issue_url,omitempty"`
 
-	Repo        string         `json:"repo"`
-	Branch      string         `json:"branch"`
-	State       string         `json:"state"`
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	State  string `json:"state"`
+	// Awaiting is the step a halted task is waiting on a person to perform:
+	// "open_pr" or "merge". Omitted when the task is not halted that way.
+	Awaiting    string         `json:"awaiting,omitempty"`
 	PRNumber    *int           `json:"pr_number,omitempty"`
 	RetryCounts map[string]int `json:"retry_counts,omitempty"`
 	CreatedAt   string         `json:"created_at"`
@@ -87,6 +91,11 @@ type TaskView struct {
 // from config here so this package stays free of the workflow types. Either may
 // be "" when not configured.
 type Deadlines func(state string) (stateTimeout, blockedTimeout string)
+
+// Awaiting reports the withheld step a task is halted on: "open_pr", "merge",
+// or "" when it is not halted that way. Injected the same way as Deadlines.
+// The daemon passes (*engine.Engine).Withheld.
+type Awaiting func(*store.Task) (string, error)
 
 // IssueURL reports where a task key links. Empty means there is no link.
 // Injected the same way as Deadlines, so this package stays free of the workflow types.
@@ -118,6 +127,14 @@ func (h *handler) toTaskView(t store.Task) TaskView {
 	}
 	if h.deadlines != nil {
 		v.StateTimeout, v.BlockedTimeout = h.deadlines(t.CurrentState)
+	}
+	if h.awaiting != nil {
+		a, err := h.awaiting(&t)
+		if err != nil {
+			h.log.Warn("task view: withheld step", "task", t.ID, "err", err)
+		} else {
+			v.Awaiting = a
+		}
 	}
 	if h.issueURL != nil {
 		v.IssueURL = h.issueURL(t.Repo, t.Key)
@@ -221,10 +238,53 @@ func (h *handler) callTool(ctx context.Context, req request) response {
 			return okResp(req.ID, h.toolErr(err.Error()))
 		}
 		return okResp(req.ID, h.toolText(fmt.Sprintf("enqueued issue %s", key)))
+	case "promote_task":
+		return okResp(req.ID, h.promoteTask(ctx, key))
 	case "message_task":
 		return okResp(req.ID, h.messageTask(ctx, key, p.Arguments.Text))
 	default:
 		return okResp(req.ID, h.toolErr("unknown tool: "+p.Name))
+	}
+}
+
+// promoteTask dispatches the open-PR step for a branch-halted task. A task
+// that is not waiting on that step is refused here, before the scheduler is
+// touched, so the caller hears it on this request.
+func (h *handler) promoteTask(ctx context.Context, key string) map[string]any {
+	t, err := h.reader.GetTask(ctx, h.taskID(key))
+	if err != nil {
+		return h.toolErr(fmt.Sprintf("key %s not found", key))
+	}
+	var awaiting string
+	if h.awaiting != nil {
+		awaiting, err = h.awaiting(t)
+		if err != nil {
+			return h.toolErr(fmt.Sprintf("key %s: %s", key, err.Error()))
+		}
+	}
+	if msg := promoteRefusalText(key, awaiting, t.CurrentState, t.PRNumber); msg != "" {
+		return h.toolErr(msg)
+	}
+	if err := h.ctrl.Promote(ctx, key); err != nil {
+		return h.toolErr(err.Error())
+	}
+	return h.toolText(fmt.Sprintf("promote dispatched for %s", key))
+}
+
+// promoteRefusalText is the step-2 refusal Promote returns, rendered for the
+// tool result. Empty means the task is waiting on open_pr.
+func promoteRefusalText(key, awaiting, state string, pr *int) string {
+	switch awaiting {
+	case "open_pr":
+		return ""
+	case "merge":
+		n := 0
+		if pr != nil {
+			n = *pr
+		}
+		return fmt.Sprintf("task %s is halted before the merge; merge PR #%d yourself", key, n)
+	default:
+		return fmt.Sprintf("task %s is not waiting on a withheld step (state %s)", key, state)
 	}
 }
 

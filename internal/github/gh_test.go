@@ -97,6 +97,80 @@ func TestFindPR_RunnerErrorIsWrapped(t *testing.T) {
 	}
 }
 
+func TestCreatePR(t *testing.T) {
+	const listed = `[{"number":12,"url":"https://github.com/o/r/pull/12","state":"OPEN"}]`
+	tests := []struct {
+		name      string
+		createErr error
+		listOut   string
+		listErr   error
+		wantPR    *PR
+		wantErr   bool
+		wantCalls int
+	}{
+		{
+			name:      "number comes from FindPR, not create's output",
+			listOut:   listed,
+			wantPR:    &PR{Number: 12, URL: "https://github.com/o/r/pull/12", State: "OPEN"},
+			wantCalls: 2,
+		},
+		{
+			name:      "create failure does not look the PR up",
+			createErr: errors.New("gh exploded"),
+			wantErr:   true,
+			wantCalls: 1,
+		},
+		{
+			name:      "lookup failure is returned",
+			listErr:   errors.New("list exploded"),
+			wantErr:   true,
+			wantCalls: 2,
+		},
+		{
+			name:      "empty lookup is an error",
+			listOut:   `[]`,
+			wantErr:   true,
+			wantCalls: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &proc.Fake{Responder: func(c proc.Call) ([]byte, error) {
+				if len(c.Args) > 1 && c.Args[1] == "create" {
+					// A URL with a different number must not become the result.
+					return []byte("https://github.com/o/r/pull/99\n"), tt.createErr
+				}
+				return []byte(tt.listOut), tt.listErr
+			}}
+			c := New(fake)
+			got, err := c.CreatePR(context.Background(), "/repo", "agent/issue-5", "main")
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("CreatePR succeeded, pr=%+v", got)
+				}
+			} else if err != nil {
+				t.Fatalf("CreatePR: %v", err)
+			} else if !reflect.DeepEqual(got, tt.wantPR) {
+				t.Errorf("CreatePR = %+v, want %+v", got, tt.wantPR)
+			}
+			if len(fake.Calls) != tt.wantCalls {
+				t.Fatalf("calls = %d, want %d (%+v)", len(fake.Calls), tt.wantCalls, fake.Calls)
+			}
+			create := fake.Calls[0]
+			if create.Dir != "/repo" || create.Name != "gh" {
+				t.Errorf("create call = %+v, want gh in /repo", create)
+			}
+			wantArgs := []string{"pr", "create", "--fill", "--head", "agent/issue-5", "--base", "main"}
+			if !reflect.DeepEqual(create.Args, wantArgs) {
+				t.Errorf("create args = %v, want %v", create.Args, wantArgs)
+			}
+			if tt.createErr != nil && !errors.Is(err, tt.createErr) {
+				t.Errorf("error %v does not wrap %v", err, tt.createErr)
+			}
+		})
+	}
+}
+
 func TestIssue(t *testing.T) {
 	fake := &proc.Fake{Responder: func(c proc.Call) ([]byte, error) {
 		return []byte(`{"number":7,"title":"Fix bug","body":"do the thing"}`), nil

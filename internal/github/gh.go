@@ -35,6 +35,24 @@ func (g *GH) FindPR(ctx context.Context, repoDir, branch string) (*PR, error) {
 	return &pr, nil
 }
 
+// CreatePR opens a pull request and then reads it back. The create command's
+// own output is not parsed: FindPR is the same lookup every other caller uses,
+// so a retry that finds the PR already open does not depend on create's text.
+func (g *GH) CreatePR(ctx context.Context, repoDir, branch, base string) (*PR, error) {
+	_, err := g.run.Run(ctx, repoDir, "gh", "pr", "create", "--fill", "--head", branch, "--base", base)
+	if err != nil {
+		return nil, fmt.Errorf("gh pr create --head %s --base %s: %w", branch, base, err)
+	}
+	pr, err := g.FindPR(ctx, repoDir, branch)
+	if err != nil {
+		return nil, fmt.Errorf("gh pr create --head %s: %w", branch, err)
+	}
+	if pr == nil {
+		return nil, fmt.Errorf("gh pr create --head %s: no pull request found", branch)
+	}
+	return pr, nil
+}
+
 // Issue runs `gh issue view <number> --json number,title,body` in repoDir.
 func (g *GH) Issue(ctx context.Context, repoDir string, number int) (*Issue, error) {
 	out, err := g.run.Run(ctx, repoDir, "gh", "issue", "view", strconv.Itoa(number), "--json", "number,title,body")

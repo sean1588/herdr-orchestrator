@@ -20,10 +20,12 @@ type Reader interface {
 // Controller is the control surface. *scheduler.Scheduler satisfies it. Methods
 // return descriptive errors the tool layer renders verbatim as isError text —
 // no sentinel coupling. Enqueue is idempotent; Cancel errors when no drive is
-// active for the key.
+// active for the key. Promote dispatches the open-PR step for a branch-halted
+// task; the tool layer refuses anything else before calling it.
 type Controller interface {
 	Enqueue(ctx context.Context, key string) error
 	Cancel(ctx context.Context, key string) error
+	Promote(ctx context.Context, key string) error
 }
 
 // Messenger delivers text to a running agent. exec.ExecutionBackend satisfies it.
@@ -45,6 +47,9 @@ type handler struct {
 	// deadlines reports the bounds a task in a given state is racing; nil => the
 	// task view simply omits them. now is injectable so age fields are testable.
 	deadlines Deadlines
+	// awaiting reports the step a halted task is waiting on, or "". Nil omits
+	// the field. The daemon passes (*engine.Engine).Withheld.
+	awaiting Awaiting
 	// issueURL reports where a task's key links. Nil, or a result of "", omits
 	// the field so the dashboard shows the key as plain text.
 	issueURL IssueURL

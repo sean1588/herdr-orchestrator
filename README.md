@@ -2,13 +2,15 @@
 
 [![CI](https://github.com/sean1588/herdr-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/sean1588/herdr-orchestrator/actions/workflows/ci.yml)
 
-Turns GitHub issues into merged pull requests, unattended.
+Turns issues into reviewed pull requests, unattended. You choose how far it
+goes: a reviewed branch, an open PR, or the merge.
 
 Label an issue, and a daemon spawns a coding agent in its own git worktree,
-waits for the PR, spawns a second agent to review it against a rubric, sends it
-back with the findings until it passes, and squash-merges once CI is green and
-the branch is mergeable. Every state, gate, and timeout is in one YAML file. Every
-merge is decided by GitHub's own signals, never by an agent's say-so.
+waits for the PR, spawns a second agent to review it against a rubric, and sends
+it back with the findings until it passes. If you opt in, it squash-merges once
+CI is green and the branch is mergeable. Every state, gate, and timeout is in one
+YAML file. Every merge is decided by GitHub's own signals, never by an agent's
+say-so.
 
 Agents run in [herdr](https://herdr.dev) panes, so you can watch any of them
 work, and the daemon exposes a small control surface you can drive from Claude

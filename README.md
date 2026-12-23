@@ -14,10 +14,12 @@ Agents run in [herdr](https://herdr.dev) panes, so you can watch any of them
 work, and the daemon exposes a small control surface you can drive from Claude
 Code or `curl`.
 
+<a href="docs/architecture-light.svg?raw=true">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
   <img alt="Architecture: tasks from GitHub issues or a local backlog reach the orchestratord daemon (scheduler, engine, task store, MCP control server). The engine spawns agents in herdr panes, which push a branch and open a pull request on GitHub. The engine reads PR status and CI back, and merges only when you opt in and the gate passes. A supervising agent watches and steers tasks through the MCP control server." src="docs/architecture-light.svg">
 </picture>
+</a>
 
 ## Get started
 

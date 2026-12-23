@@ -79,7 +79,7 @@ CONFIG=examples/default-pipeline.yaml
 
 `validate` runs two stages and refuses configs that fail either:
 
-1. **Shape** — the config matches `workflow.schema.json`.
+1. **Shape** — the config matches `internal/config/workflow.schema.json`.
 2. **Safety invariants** — e.g. every transition target is a real state; a
    `branch` on a decision covers exactly that decision's verdicts; a merge state
    is only reachable through a `gate` (never a bare decision or event); every

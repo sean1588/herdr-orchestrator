@@ -64,6 +64,13 @@ dependencies, safe to run anywhere:
 orchestratord validate examples/default-pipeline.yaml
 ```
 
+Render the resolved state graph and the invariants for a config, without running
+anything:
+
+```sh
+orchestratord plan examples/default-pipeline.yaml
+```
+
 Preflight the whole environment — herdr, the agent CLI, `gh`, the checkout, the
 store — and get a fix for anything that is not ready:
 
@@ -85,9 +92,9 @@ The daemon runs the cheap subset at startup and refuses to start on a failure
 
 `run` and `recover` drive a real agent and touch GitHub, so they need:
 
-- **herdr running**, and the process able to reach it — run from inside a herdr
-  pane, or with `HERDR_SOCKET_PATH` pointing at the server socket
-  (`echo $HERDR_ENV` should be `1` inside a pane; `echo $HERDR_SOCKET_PATH`).
+- **herdr running**, and the process able to reach it: `herdr status` succeeds.
+  Running from inside a herdr pane is the simplest way; elsewhere, point
+  `HERDR_SOCKET_PATH` at the server socket.
 - **`gh` authenticated** for the target repo — verify with `gh auth status`.
   (Confirm it from inside a herdr pane too; PR creation fails silently otherwise.)
 - A **local checkout** of the repo the agent will work in, passed as `--repo`
@@ -115,13 +122,19 @@ orchestratord run \
   --db ./orchestrator.db          # optional; defaults to ./orchestrator.db
 ```
 
+`run` takes an issue number, so it drives GitHub-issue tasks only. A
+local-backlog task is driven by the `daemon`.
+
 Exit code is `0` when the task reaches `merged` or halts at `merging`
 (`stop_after: pr` withheld the merge), non-zero otherwise (e.g. `escalated`,
 or the `approved` halt at `stop_after: branch`).
-Task state and a per-transition audit log persist in the `--db` SQLite file. Two
+Task state and a per-transition audit log persist in the `--db` SQLite file. Three
 more optional flags are accepted: `--worktrees-dir` (parent dir for the per-task
-git worktrees; defaults to `<repo>/.orchestrator/worktrees`) and `--task-dir` (where task
-context files are written; defaults to the system temp dir).
+git worktrees; defaults to `<repo>/.orchestrator/worktrees`), `--task-dir` (where task
+context files are written; defaults to the system temp dir), and `--command-timeout`
+(default `2m`; per-call budget for every `git`/`gh`/`herdr` subprocess; raise it on
+a very large repo, `0` disables). `recover`, `daemon`, and `doctor` accept
+`--command-timeout` too.
 
 Reconcile and resume in-flight tasks after a restart (crash recovery) — keys on
 the deterministic `agent/issue-<key>` branch and the durable task id, never the
@@ -130,6 +143,9 @@ volatile herdr pane id:
 ```sh
 orchestratord recover --config <c> --repo /abs/path/to/checkout
 ```
+
+`orchestratord version` prints the release tag, or `dev` for a binary built from
+source.
 
 
 ## MCP control surface

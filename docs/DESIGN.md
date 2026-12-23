@@ -16,21 +16,29 @@ GitHub. The engine is the **single writer** of durable task state (SQLite).
 ## Architecture
 
 ```
-cmd/orchestratord/      CLI: validate | plan | run | recover | daemon | version
+cmd/orchestratord/      CLI: init | validate | plan | doctor | run | recover | daemon | version
+internal/backlog/       local-backlog source: a directory of Markdown task files
+internal/classify/      PaneClassifier: what a static agent pane means (optional)
 internal/config/        workflow types, JSON-Schema validation, the 7 safety invariants
+internal/doctor/        environment preflight, including the kickoff-delivery smoke test
 internal/engine/        the state-graph executor
-internal/scheduler/     the daemon loop: one poller, N workers, single-writer store
-internal/store/         SQLite task store + per-transition audit log (single writer)
+internal/eventlog/      optional JSONL event log of everything the daemon narrates
 internal/exec/          ExecutionBackend interface + herdr implementation
-internal/github/        Client interface + gh CLI implementation (PR detection)
-internal/mcp/           loopback MCP control server (read state + cancel/enqueue)
+internal/git/           reads local branch state (the artifact at `stop_after: branch`)
+internal/github/        Client interface + gh CLI implementation (PR detection) and the GitHub-issues source
+internal/mcp/           loopback MCP control server (read state; cancel, enqueue, message, promote)
 internal/notify/        out-of-band escalation/alert notifier (webhook)
 internal/proc/          mockable os/exec runner (the seam under herdr + gh)
+internal/scheduler/     the daemon loop: one poller, N workers, single-writer store
+internal/source/        Source interface: the work-intake boundary
+internal/store/         SQLite task store + per-transition audit log (single writer)
+internal/ui/            read-only task dashboard served at `/ui/`
 ```
 
 The engine depends only on small interfaces (`exec.ExecutionBackend`,
-`github.Client`, `*store.Store`), never on herdr or `gh` concretely — so the
-backend can later be swapped for a headless/container implementation.
+`github.Client`, `source.Source`, `classify.PaneClassifier`, `*store.Store`),
+never on herdr or `gh` concretely — so the backend can later be swapped for a
+headless/container implementation.
 
 
 ## The review → merge loop
@@ -51,9 +59,11 @@ Past `pr_open` the engine runs the rest of the pipeline:
   having committed nothing escalates rather than sending the reviewer back to
   unchanged code. It gives up to `escalated` once
   `policies.retry_caps.changes_requested` is exceeded.
-- **Merge gate.** `approved` evaluates the merge gate
-  (`github_checks` + `github_reviews` + `github_mergeable`) over one authoritative
-  `PRStatus` read. If not yet green it parks in `blocked_on_gate`, which evaluates
+- **Merge gate.** `approved` evaluates the merge gate (by default `ci_green` +
+  `no_conflicts`, that is `github_checks` + `github_mergeable`; add `approvals`,
+  a `github_reviews` gate, on a repo where someone other than the PR author can
+  approve) over one authoritative `PRStatus` read. If not yet green it parks in
+  `blocked_on_gate`, which evaluates
   the gate once and, while it neither passes nor has timed out, **suspends** —
   the drive returns and frees its worker slot instead of pinning it for the whole
   wait, and the scheduler re-drives the task each poll to re-check the gate

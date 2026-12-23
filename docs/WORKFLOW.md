@@ -15,7 +15,7 @@ for shape, then seven semantic **safety invariants**. `validate` reports both;
 | --- | --- |
 | `internal/config/workflow.schema.json` | JSON Schema (Draft 2020-12) for the config **shape**; embedded in the binary via `go:embed` and applied first. The authoritative shape contract. |
 | `internal/config/validate.go` | The runtime validator: applies the schema, then the seven invariants, returning errors + warnings. |
-| `validate_workflow.py` (repo root) | Reference spec for the invariants, kept behaviorally equivalent to `validate.go`. Runs standalone: `python3 validate_workflow.py <config> [--schema workflow.schema.json]`. |
+| `validate_workflow.py` (repo root) | The original Python reference for the invariants. `validate.go` is authoritative and has since gained rules the script lacks (`policies.stop_after`). Runs standalone: `python3 validate_workflow.py <config> [--schema workflow.schema.json]`. |
 | `examples/default-pipeline.yaml` | The shipped default pipeline (with `prompts/` beside it) — what `orchestratord init` scaffolds, and the starting point when authoring your own. |
 | `internal/config/testdata/broken-pipeline.yaml` | A structurally-valid config that **violates** the invariants (merge reachable without a gate; an unbounded loop) — used to prove the validator bites. |
 | `spike0.sh` (repo root) | The proven herdr + `gh` command sequence the herdr backend wraps. |
@@ -128,6 +128,11 @@ and an optional `kickoff` string.
 `github_mergeable`, `github_commits` (the only authoritative sources accepted).
 Type-specific fields (`head`, `all_passing`, `min_approved`, `require`, `since`)
 are allowed alongside.
+
+At `stop_after: branch` there is no pull request to read. `github_pr` passes
+when the task branch has at least one commit ahead of the base branch,
+`github_commits` compares the local branch head, and the merge gates are never
+evaluated: the drive halts in `approved`.
 
 **`github_commits`** (`since: state_entry`, required) passes only if the PR head
 commit differs from the one recorded when the task entered its current state. It

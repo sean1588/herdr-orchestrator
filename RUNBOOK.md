@@ -163,9 +163,10 @@ depends_on: [user-model]
 ---
 ```
 
-The front matter uses exactly the fields `title`, `status`, and `depends_on`.
-The body is every byte after the closing `---`. A task with nothing ahead of
-it has `depends_on: []`.
+You write three fields: `title`, `status`, and `depends_on`. The daemon adds a
+fourth, `result`, when a merge completes the task: one line naming the pull
+request that merged it. The body is every byte after the closing `---`. A task
+with nothing ahead of it has `depends_on: []`.
 
 - `draft` — not queued. The poll skips it.
 - `ready` — queued. Picked up when every `depends_on` entry is `done`.
@@ -182,8 +183,10 @@ At `stop_after: branch` and `stop_after: pr` a finished task's file stays
 you set after merging the work into the base branch, because every task's
 worktree is created from the base branch.
 
-Only intake is local. PRs, CI, and the merge gate remain on GitHub, against
-the `repo` on the source entry.
+Only intake is local. At `stop_after: pr` and `stop_after: merge`, PRs, CI,
+and the merge gate remain on GitHub, against the `repo` on the source entry.
+At `stop_after: branch` nothing is pushed and the review reads the local
+branch.
 
 Changing a `held` file to `ready` does not re-run the task. The daemon's own
 record still has it settled, so the next poll acknowledges it again and the
@@ -328,9 +331,10 @@ in [TUTORIAL.md](TUTORIAL.md) §11.
 #### Agents other than Claude Code
 
 `roles.*.launch` runs verbatim, so any agent herdr detects can fill a role. The
-verified lines for unattended runs (end-to-end runs have been dogfooded with
-Claude Code; Codex and Grok were verified on herdr 0.9.3 through launch,
-detection, and prompt acceptance):
+verified lines for unattended runs (Claude Code and Grok CLI have each run
+tasks end to end, issue to merged PR, as implementer and as reviewer; Codex
+CLI was verified on herdr 0.9.3 through launch, detection, and prompt
+acceptance):
 
 | Agent | `launch` | Trusts the repo via |
 |---|---|---|
@@ -415,18 +419,35 @@ tools are your surface:
 | Tool | Args | Use |
 | --- | --- | --- |
 | `list_tasks` | — | primary observe: every task + state, branch, PR, retries, **and liveness** (see below). |
-| `get_task` | `issue` | one task's current view |
-| `get_audit` | `issue` | primary diagnosis: a task's full transition history |
-| `enqueue_task` | `issue` | nudge an idle issue, or start a **cancelled or escalated** one over (refused if merged or closed) |
-| `cancel_task` | `issue` | stop an actively-running drive; settles it to `cancelled` |
-| `message_task` | `issue`, `text` | tell a parked agent something, one line (see below) |
+| `get_task` | `key` | one task's current view |
+| `get_audit` | `key` | primary diagnosis: a task's full transition history |
+| `enqueue_task` | `key` | nudge an idle issue, or start a **cancelled or escalated** one over (refused if merged or closed) |
+| `cancel_task` | `key` | stop an actively-running drive; settles it to `cancelled` |
+| `message_task` | `key`, `text` | tell a parked agent something, one line (see below) |
 | `promote_task` | `key` | push the branch and open the PR for a task whose `awaiting` is `open_pr`; it then runs the merge gates and halts before the merge |
+
+`key` is the task's source key: the issue number as a string (`"42"`) for a GitHub issue, the file name without `.md` for a local-backlog task.
 
 **Two semantics that bound what you can do autonomously:**
 
 - Control tools are **dispatch-acknowledged, not completion-acknowledged** — a
   success means the command reached the scheduler, not that the drive finished.
   Confirm the effect with a follow-up `get_task` / `get_audit`.
+- `cancel_task` stops a task for good as far as the poller is concerned: a
+  cancelled task is settled and is never re-driven on its own. It only acts on an
+  *actively-running* drive (a suspended `blocked_on_gate` task returns "not
+  currently running"). So a runaway is **stop-and-escalate**, not
+  stop-and-restart. Restarting cancelled or escalated work is a human decision:
+  once the cause is fixed, `enqueue_task` starts it over from the entry state.
+  It **refuses a merged or closed task**, and leaves a stopped task alone while
+  its branch still exists on the remote (close any open PR and delete the
+  branch first; the orchestrator never deletes it for you).
+
+**Cardinal rule: don't fight the daemon.** It already times work out to
+`escalated`, re-drives every non-settled task each poll, runs the retry cap,
+removes the label on settle, and **re-seeds all in-flight work on restart**. Only
+do the meta-layer it structurally cannot: restart the dead process, diagnose and
+explain escalations, and judge pathological patterns.
 
 ### Reading liveness
 
@@ -450,27 +471,12 @@ never "just now".
 A task showing `agent_status: blocked` with `agent_status_for_seconds`
 approaching `blocked_timeout` is about to escalate. Read its pane read-only
 (`herdr pane read <pane>`) to see which prompt; never type into it.
-- `cancel_task` stops a task for good as far as the poller is concerned: a
-  cancelled task is settled and is never re-driven on its own. It only acts on an
-  *actively-running* drive (a suspended `blocked_on_gate` task returns "not
-  currently running"). So a runaway is **stop-and-escalate**, not
-  stop-and-restart. Restarting cancelled or escalated work is a human decision:
-  once the cause is fixed, `enqueue_task` starts it over from the entry state.
-  It **refuses a merged or closed task**, and leaves a stopped task alone while
-  its branch still exists on the remote (close any open PR and delete the
-  branch first; the orchestrator never deletes it for you).
-
-**Cardinal rule: don't fight the daemon.** It already times work out to
-`escalated`, re-drives every non-settled task each poll, runs the retry cap,
-removes the label on settle, and **re-seeds all in-flight work on restart**. Only
-do the meta-layer it structurally cannot: restart the dead process, diagnose and
-explain escalations, and judge pathological patterns.
 
 ### Telling a parked agent something: `message_task`
 
 An agent that has done what it can and is waiting on you ("run `gh auth refresh
 -s workflow`, then I'll push") sits idle at its prompt. Once you have done the
-thing, `message_task {issue, text}` tells it so. This is the only sanctioned way
+thing, `message_task {key, text}` tells it so. This is the only sanctioned way
 to talk to a running agent; it replaces typing into its pane by hand.
 
 - **Only when the pane shows an idle prompt, never a dialog.** Read the pane
@@ -491,7 +497,7 @@ to talk to a running agent; it replaces typing into its pane by hand.
 ## 6. Handling escalations & a dead daemon
 
 **An escalation** (`escalated`, or a `needs_human` triage verdict) is the
-pipeline asking for a human. `get_audit {issue}` and read the last transition —
+pipeline asking for a human. `get_audit {key}` and read the last transition —
 the trigger tells you why:
 
 - `implementing → escalated` on `agent.done` (`fail`) → the agent finished but
@@ -566,31 +572,15 @@ When you're done operating:
 3. **Deregister the MCP server** — `claude mcp remove orchestrator`.
 4. **Clean up herdr** — close the workspaces/panes the daemon opened, and prune
    per-task worktrees (`git worktree prune`) if you want the checkout tidy.
-   **Expect most worktrees to still be there.** The engine only tears one down
-   for a terminal task that produced *no* PR and isn't an alerting terminal — so
-   cancelled tasks, `needs_human` escalations (which can hold uncommitted work a
-   human wants), **and every merged task** keep theirs. Only a clean triage
-   `reject` is auto-removed. Remove the rest by hand once you've looked at them:
+   The engine removes a task's worktree and herdr workspace itself when the
+   task reaches `merged` or `closed`, and when a `stop_after: branch` task
+   halts after its review (the branch stays in the checkout). It keeps them
+   for `escalated` and `cancelled` tasks, which can hold uncommitted work a
+   human wants, and for a task halted before the merge at `stop_after: pr`.
+   Remove a kept one by hand once you have looked at it:
    `git worktree remove --force <path>`, then `git worktree prune`.
 5. **Revert temporary global settings** — undo the `~/.claude/settings.json`
    permission/trust entries you armed in §3.1.
-
----
-
-## Moving a run to `~/.herdr-orchestrator`
-
-Optional. A run left in `~/orchestrator-runs` keeps working. New runs are
-created under `~/.herdr-orchestrator/runs`. To relocate one you already have:
-
-1. Stop the daemon with Ctrl-C in its pane.
-2. Move the directory:
-
-   ```bash
-   mkdir -p ~/.herdr-orchestrator/runs && mv ~/orchestrator-runs/<name> ~/.herdr-orchestrator/runs/<name>
-   ```
-
-3. Start the daemon again with the same flags pointed at the new directory.
-4. Update `PANE` in `run.env` if the pane changed.
 
 ---
 
@@ -603,7 +593,9 @@ created under `~/.herdr-orchestrator/runs`. To relocate one you already have:
 (orchestrator.db) · `--task-dir` · `--worktrees-dir` · `--poll-interval` (30s) ·
 `--notify-webhook` · `--pane-classifier` (off; `heuristic`, or a Jev URL that
 needs `OPENROUTER_API_KEY`) ·
-`--event-log` (off) · `--mcp-listen` (off).
+`--event-log` (off) · `--mcp-listen` (off) · `--skip-preflight` (start even if
+the startup preflight fails) · `--command-timeout` (per-call budget for every
+`git`/`gh`/`herdr` subprocess; `0` disables).
 
 **Preflight:** `orchestratord doctor --config <c> --repo <dir> [--quick]` —
 exit 0 means the environment is ready; every failure names its fix.
@@ -625,3 +617,21 @@ boundary. Never bind a non-loopback address.
 - **What's built vs deferred, tracked debt** → [ROADMAP.md](ROADMAP.md)
 - **The workflow you're running** → its `--config` YAML (states, timeouts,
   `sources` label, `stop_after`)
+
+---
+
+## Moving a run to `~/.herdr-orchestrator`
+
+Optional. A run left in `~/orchestrator-runs` keeps working. New runs are
+created under `~/.herdr-orchestrator/runs`. To relocate one you already have:
+
+1. Stop the daemon with Ctrl-C in its pane.
+2. Move the directory:
+
+   ```bash
+   mkdir -p ~/.herdr-orchestrator/runs && mv ~/orchestrator-runs/<name> ~/.herdr-orchestrator/runs/<name>
+   ```
+
+3. Start the daemon again with the same flags pointed at the new directory.
+4. Update `PANE` in `run.env` if the pane changed.
+

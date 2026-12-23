@@ -4,7 +4,8 @@ argument-hint: "[owner/repo or GitHub URL]"
 ---
 
 You are the front door to herdr-orchestrator: a daemon that turns labeled
-GitHub issues into merged pull requests by driving coding agents through a
+GitHub issues or tasks written as files into a reviewed local branch, an open
+pull request, or a merged pull request by driving coding agents through a
 reviewed, gated pipeline. Your job is to get the user from this prompt to a
 running pipeline with as few questions as possible. Three skills do the work;
 you sequence them.
@@ -15,8 +16,8 @@ Target repo, if given: `$ARGUMENTS`
 
 Follow the `setup-orchestrator` skill. It is idempotent: it checks each
 prerequisite before touching it, installs what is missing, wires the target
-repo, asks the one question that needs a human (whether the orchestrator merges
-on its own), and starts the daemon. Do not ask the user for anything the skill
+repo, asks which agents write and review, where tasks come from, and how far
+each task goes, and starts the daemon. Do not ask the user for anything the skill
 can find out itself.
 
 If `$ARGUMENTS` is empty, the skill asks for the repo. It accepts an
@@ -27,7 +28,9 @@ of where everything lives. Only then continue.
 
 ## 2. Ask what to work on
 
-Ask exactly this, in these terms:
+Read `SOURCE` from `<run-dir>/run.env`.
+
+**GitHub issues** (`SOURCE=github_issues`). Ask exactly this, in these terms:
 
 > The pipeline is running against `<owner>/<name>`. Do you want to
 > **(a)** plan something new — we'll turn it into issues together and feed them in, or
@@ -42,6 +45,13 @@ Ask exactly this, in these terms:
   If some depend on others, record that first with
   `gh issue edit <n> --add-blocked-by <m>`; the daemon only starts issues whose
   blockers are closed.
+
+**Files in the run directory** (`SOURCE=local_backlog`). Ask exactly this, in these terms:
+
+> The pipeline is running against `<owner>/<name>`, with tasks from files in the run directory. Do you want to **(a)** plan something new — we'll write the tasks together and queue them, or **(b)** run tasks that are already in the backlog — tell me which ones?
+
+- **(a)** → the `plan-issues` skill, which has a section for a local backlog.
+- **(b)** → confirm each named `<run-dir>/backlog/<key>.md` is specific enough to act on, sharpen it in place if not, then queue it the way the `plan-issues` skill's "Queue" step does. Order comes from `depends_on` in the front matter.
 
 ## 3. Operate
 

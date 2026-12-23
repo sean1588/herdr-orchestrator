@@ -38,13 +38,15 @@ Then:
 ```
 
 `/start` installs the daemon, points it at your repo (creating the repo if you
-don't have one), asks how far it should go on its own — a reviewed local
-branch, a PR that stops before the merge, or the merge itself —
-checks the whole environment with `orchestratord doctor`, and starts. It then
-asks one question: **plan something new**, and it works out the issues with
-you, records which depend on which, and feeds them in; or **run issues you
-already have**, and it labels the ones you name. After that it supervises
-until the queue drains and only speaks up when something needs you.
+don't have one), and asks which agent writes the code and which reviews it,
+where tasks come from, and how far it should go on its own — a reviewed local
+branch, a PR that stops before the merge, or the merge itself. It checks the
+whole environment with `orchestratord doctor`, and starts. It then asks what to
+work on. That question covers tasks in files as well as issues: **plan
+something new**, and it works them out with you, records which depend on which,
+and feeds them in; or **run work you already have**, and it queues the ones
+you name. After that it supervises until the queue drains and only speaks up
+when something needs you.
 
 Prefer to drive it yourself? Every step is plain
 markdown and plain commands: [TUTORIAL.md](TUTORIAL.md) walks through it by
@@ -63,9 +65,9 @@ Each role runs its `roles.*.launch` argv verbatim. For unattended runs:
 
 End-to-end runs, issue to merged PR, have been dogfooded with Claude Code only.
 Codex and Grok were verified on herdr 0.9.3 through launch, detection, and
-prompt acceptance. Claude Code is the default; name another agent to `/start`
-(for example `/start owner/repo with codex`) and setup writes its line into
-every role.
+prompt acceptance. Claude Code is the default for every role; setup asks which
+agent writes the code and which reviews it, so the two can differ, and takes a
+model and effort for each.
 
 ## Install
 

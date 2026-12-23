@@ -62,7 +62,7 @@ sources:
 #   Claude Code: launch: ["claude"]
 #   Codex CLI:   launch: ["codex", "-a", "never", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
 #   Grok CLI:    launch: ["grok", "--always-approve"]
-# Each agent must already trust the repo checkout; see README.md "Which agent".
+# Each agent must already trust the repo checkout; see RUNBOOK.md "Agents other than Claude Code".
 roles:
   triager:
     launch: ["claude"]

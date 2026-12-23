@@ -2,6 +2,27 @@
 
 Reference moved out of the README; the short version is in [`README.md`](../README.md).
 
+## Install
+
+`/start` does this for you. By hand, download the latest release binary for
+macOS or Linux (amd64 or arm64) into a directory on your `PATH`:
+
+```sh
+VERSION=$(gh release view -R sean1588/herdr-orchestrator --json tagName --jq .tagName)
+OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/sean1588/herdr-orchestrator/releases/download/${VERSION}/orchestratord_${VERSION}_${OS}_${ARCH}.tar.gz" \
+  | tar -xz -C ~/.local/bin orchestratord
+orchestratord version
+```
+
+The binaries are unsigned; a tarball fetched in a browser needs
+`xattr -d com.apple.quarantine ~/.local/bin/orchestratord` on macOS. Each release
+carries a `checksums.txt`. Or, with Go 1.26+:
+`go install github.com/sean1588/herdr-orchestrator/cmd/orchestratord@latest`
+(`orchestratord version` then prints `dev`; only release binaries carry a tag).
+
 ## Build, test
 
 Requires Go 1.26+. The binary is pure Go (no cgo) — a single static binary.
@@ -23,7 +44,7 @@ Releases are cut by pushing a tag; [`release.yml`](../.github/workflows/release.
 builds the four binaries, stamps them with the tag, and publishes the release:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 

@@ -79,7 +79,7 @@ never reaches `git push`.
 ## 3. The agents
 
 Only the three below are verified. Their base launch lines are the table in
-`<clone>/README.md` under "Which agent":
+`<clone>/RUNBOOK.md` under "Agents other than Claude Code":
 
 | Agent | `<bin>` | `launch` |
 |---|---|---|

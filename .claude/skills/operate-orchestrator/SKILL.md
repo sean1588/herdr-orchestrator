@@ -46,21 +46,21 @@ If a task is legitimately in progress or in a gate wait the daemon re-checks,
 
 1. **MCP tools** (native, if the daemon is registered — see Find the run):
    - `list_tasks` — all tasks + current states. Your primary observe call.
-   - `get_task {issue}` — one task by issue number.
-   - `get_audit {issue}` — a task's full transition history. Your primary
+   - `get_task {key}` — one task by its key.
+   - `get_audit {key}` — a task's full transition history. Your primary
      diagnosis call.
-   - `cancel_task {issue}` — stop an **actively-running** drive; it settles to the
+   - `cancel_task {key}` — stop an **actively-running** drive; it settles to the
      terminal `cancelled`, and the poller never re-drives it on its own. Only
      works while the drive is in flight — a task suspended in `blocked_on_gate`
      between polls returns "not currently running."
-   - `enqueue_task {issue}` — drive an issue that isn't already in flight (a
+   - `enqueue_task {key}` — drive an issue that isn't already in flight (a
      freshly-labeled issue, or a nudge for an idle one). On a **cancelled or
      escalated** task it starts the task over from the entry state; that restart
      is a human's decision, made after fixing the cause — never yours. It
      **refuses a merged or closed task** ("already settled; not re-driven"), and
      a stopped task whose branch is still on the remote (the human closes any PR
      and deletes the branch first).
-   - `message_task {issue, text}` — submit one line at a running task's agent
+   - `message_task {key, text}` — submit one line at a running task's agent
      prompt, delivered and verified the same way as its kickoff. Refused for an
      unknown issue, a settled task, or a task with no pane. See "Nudging an idle
      agent" below for when it is safe.
@@ -68,6 +68,8 @@ If a task is legitimately in progress or in a gate wait the daemon re-checks,
      `awaiting` is `open_pr`. The task then runs its merge gates and halts
      before the merge. It needs the user's yes for that task; see "A task
      waiting on the user".
+
+   `key` is the task's source key: the issue number as a string (`"42"`) for a GitHub issue, the file name without `.md` for a local-backlog task.
 
    Control tools are **dispatch-acknowledged, not completion-acknowledged**: a
    success means the command was accepted, not that the drive finished. Always
@@ -113,12 +115,12 @@ Run this each pass. Keep it cheap — most ticks do nothing but observe.
 
 ### 1. Observe
 - `list_tasks`. For any **non-terminal** task that looks off (see Diagnosis),
-  `get_audit {issue}` to read its last transition and *when* it happened.
+  `get_audit {key}` to read its last transition and *when* it happened.
   A task whose view has `awaiting` set is finished and waiting on the user,
   not off. See "A task waiting on the user".
 - Confirm the daemon is alive: if `list_tasks` errors or its pane shows the
   process exited, the daemon is down.
-- When a task settles after an approving review, read `get_audit {issue}`.
+- When a task settles after an approving review, read `get_audit {key}`.
   If the approving row has a `note`, relay its findings to the user in the
   report. The operator does not fix them or file issues for them on its own.
 
@@ -134,7 +136,7 @@ Run this each pass. Keep it cheap — most ticks do nothing but observe.
 > state, so a task parked on an unanswerable prompt looks byte-identical to one
 > making progress — a state-change watcher stays silent through the whole thing.
 > This has cost a real run 47 idle minutes. Also check, each tick:
-> `get_audit {issue}` for an `agent.blocked` row, or grep the daemon pane for
+> `get_audit {key}` for an `agent.blocked` row, or grep the daemon pane for
 > `agent blocked`. Configure `policies.blocked_timeout` so the engine bounds it
 > without you, and `--notify-webhook` so it reaches you when nobody is watching.
 
@@ -144,12 +146,12 @@ Run this each pass. Keep it cheap — most ticks do nothing but observe.
 |---|---|
 | **A task with `awaiting` set** (`open_pr` or `merge`) | Finished, waiting on the user. It is not to be nudged, cancelled or enqueued. See "A task waiting on the user". |
 | **Daemon down / unreachable** | Restart it in `PANE` with the same `daemon …` command `setup-orchestrator` step 9 ran. On startup it re-seeds and resumes every non-settled task itself — do **not** also run `orchestratord recover` against a live daemon (two engines on one DB/repo). Use `recover` only for a one-shot when no daemon is running. |
-| **A runaway you must stop** — pathological retry churn, its PR closed/merged externally, an agent looping and burning resources | `cancel_task {issue}` to stop the running drive. It settles to `cancelled` and the daemon will not restart it — so then **surface**: a human decides whether to fix the root cause and re-drive it (`enqueue_task`). |
-| **A non-settled task the daemon isn't driving** (idle, e.g. freshly labeled and not yet picked up) | `enqueue_task {issue}` to nudge it. (Never on a cancelled or escalated task — that restarts it, which is a human's call.) |
+| **A runaway you must stop** — pathological retry churn, its PR closed/merged externally, an agent looping and burning resources | `cancel_task {key}` to stop the running drive. It settles to `cancelled` and the daemon will not restart it — so then **surface**: a human decides whether to fix the root cause and re-drive it (`enqueue_task`). |
+| **A non-settled task the daemon isn't driving** (idle, e.g. freshly labeled and not yet picked up) | `enqueue_task {key}` to nudge it. (Never on a cancelled or escalated task — that restarts it, which is a human's call.) |
 | **A driven task whose agent sits idle at its prompt** with the state's work unfinished | Nudge the agent — see below. |
 | **Task legitimately working, or in a gate wait the daemon re-checks** | Leave it. Do nothing. |
 
-**Nudging an idle agent.** Use `message_task {issue, text}` — never type into the
+**Nudging an idle agent.** Use `message_task {key, text}` — never type into the
 agent's pane yourself. Only when the pane shows an **idle prompt, never a
 dialog**: read it first (`herdr pane read <pane>`; find the pane by its
 `issue-<N>` workspace label in `herdr workspace list`). A permission dialog is
@@ -223,7 +225,7 @@ Terminal states: `merged` (success), `closed` (triage reject), `escalated`
 (needs a human), `cancelled` (operator-cancelled). A task with `awaiting` set
 is finished too, in the state where it halted. Everything else is in-flight.
 
-To find *why* a task is where it is, `get_audit {issue}` and read the last
+To find *why* a task is where it is, `get_audit {key}` and read the last
 transition's `from → to (trigger/result)`:
 
 - **`… → escalated`** — the reason is in the trigger:
@@ -299,7 +301,7 @@ that is the healthy state. Do not invent work; a quiet pipeline is a working one
 
 ```
 # tick — task working, within timeout → leave it alone
-list_tasks → [{issue:29, state:"implementing"}]
+list_tasks → [{key:"29", state:"implementing"}]
 
 # a later tick — the daemon process has died
 list_tasks → connection error                → daemon DOWN

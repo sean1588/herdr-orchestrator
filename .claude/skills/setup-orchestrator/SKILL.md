@@ -3,7 +3,8 @@ name: setup-orchestrator
 description: >-
   Install and configure herdr-orchestrator for a target GitHub repo and start
   its daemon: prerequisites (herdr, gh, the agent CLI), the orchestratord
-  binary, the run directory, the source question and how far each task goes,
+  binary, the run directory, which agents do the work, where tasks come from,
+  and how far each task goes,
   doctor until green, daemon in its own herdr pane, MCP registered. Idempotent —
   checks before it changes anything. Use when asked to set up, install, or
   configure the orchestrator, and as step 1 of /start.
@@ -27,8 +28,9 @@ registered, and a short summary of where everything lives.
 - **Say what you install before you install it**, in one line, then do it.
   Nothing here needs `sudo`; everything goes under `~/.local/bin` or the Go
   bin dir.
-- **The questions with a real trade-off are where tasks come from** (step 6)
-  **and how far each task goes** (step 7). Ask each in outcomes, never in key names.
+- **The questions with a real trade-off are which agents do the work** (step 3),
+  **where tasks come from** (step 6), **and how far each task goes** (step 7).
+  Ask each in outcomes, never in key names.
 
 Paths used below. `<clone>` is this repo's checkout (you are in it).
 `<name>` is the target repo's name. `<run-dir>` is the run directory: if
@@ -74,11 +76,10 @@ It makes git push with gh's token; otherwise git keeps whatever token its own
 credential helper (e.g. the macOS keychain) cached, and a scope added above
 never reaches `git push`.
 
-## 3. The agent CLI
+## 3. The agents
 
-The agent is Claude Code unless the user named another one in the `/start`
-arguments or the conversation. Only the three below are verified; their launch
-lines are the table in `<clone>/README.md` under "Which agent":
+Only the three below are verified. Their base launch lines are the table in
+`<clone>/README.md` under "Which agent":
 
 | Agent | `<bin>` | `launch` |
 |---|---|---|
@@ -86,15 +87,40 @@ lines are the table in `<clone>/README.md` under "Which agent":
 | Codex CLI | `codex` | `["codex", "-a", "never", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]` |
 | Grok CLI | `grok` | `["grok", "--always-approve"]` |
 
-Check that agent only:
+When the user already named agents in the `/start` arguments or the
+conversation, use that and do not ask. When `<run-dir>/pipeline.yaml` already
+exists, do not ask: its launch lines are the choice, and they are what steps 5
+and 6 use. Otherwise ask once, in these words:
+
+> Which coding agent should **write the code**, and which should **review it**? The default is Claude Code for both. You can pick a different one for either job (Claude Code, Codex CLI, or Grok CLI), and name a model and effort for each.
+
+Map the answer onto roles: the writing agent is `roles.implementer`; the
+reviewing agent is `roles.reviewer` and `roles.triager`. The triager always
+gets the reviewing agent's plain line from the table, with no model or effort
+flags: triage is a short decision on the task text.
+
+When the user names a model or an effort, append the agent's flag to that
+role's launch line. Flags seen in `--help` on claude 2.1.337, grok 1.0.104,
+and codex-cli 0.162.1:
+
+| Agent | Model | Effort |
+|---|---|---|
+| Claude Code | `--model <model>` | `--effort <low\|medium\|high\|xhigh\|max>` |
+| Grok CLI | `--model <id>` | `--reasoning-effort <effort>` |
+| Codex CLI | `--model <model>` | none offered |
+
+Before writing a flag into the config, confirm it appears in `<bin> --help`.
+If it does not, say so and leave it out; never guess a flag.
+
+Check every distinct agent chosen (`which <bin> && <bin> --version`), not one:
 
 ```bash
 which <bin> && <bin> --version
 ```
 
-If it is missing, tell the user and point them at the agent's install page;
-re-check once they have it. Carry `<bin>` and its `launch` line into steps 5
-and 6.
+If one is missing, tell the user and point them at the agent's install page;
+re-check once they have it. Carry each distinct `<bin>` and the three launch
+lines into steps 5 and 6.
 
 ## 4. orchestratord
 
@@ -145,10 +171,12 @@ gh repo view <owner>/<name> --json name,defaultBranchRef --jq '.defaultBranchRef
 Trust: the agents run inside `<repo-dir>/.orchestrator/worktrees`, so whatever
 trust the user granted the checkout covers them, one answer per repo. **If you
 cloned or created `<repo-dir>` in this step, the user has never opened the
-agent there, and every spawn would hit its folder-trust prompt.** Handle it
-now, not when `doctor` fails on it. The rule is the same for every agent: tell
-the user "Open `<bin>` once in `<repo-dir>`, accept its trust prompt if it shows
-one, then exit, and tell me when that is done." Wait for them, then continue.
+agents there, and every spawn would hit its folder-trust prompt.** Handle it
+now, not when `doctor` fails on it. The instruction applies to every distinct
+agent chosen in step 3: the user opens each once in `<repo-dir>`. For each
+one, tell the user "Open `<bin>` once in `<repo-dir>`, accept its trust prompt
+if it shows one, then exit, and tell me when that is done." Wait for them,
+then continue.
 
 Where each agent records the answer, if the user would rather edit the file
 than open the agent:
@@ -182,9 +210,11 @@ gh label list -R <owner>/<name> --json name --jq '.[].name' | grep -qx agent-rea
 orchestratord validate <run-dir>/pipeline.yaml
 ```
 
-`init` writes `pipeline.yaml` and `prompts/`. If the agent from step 3 is not
-Claude Code, set every `roles.*.launch` in `pipeline.yaml` to its `launch` line
-and re-run `validate`. Edit nothing else yet.
+`init` writes `pipeline.yaml` and `prompts/`. Set `roles.implementer.launch`,
+`roles.reviewer.launch`, and `roles.triager.launch` from step 3. Above each
+line that differs from what `init` wrote, add a one-line comment with the date
+and the user's answer, the same convention step 7 uses for `stop_after`.
+Re-run `validate`. Edit nothing else yet.
 
 **Files in the run directory.** Replace the scaffolded `sources:` entry with
 a `local_backlog` entry. When the entry is already `local_backlog`, leave it.
@@ -202,8 +232,10 @@ sources:
 mkdir -p <run-dir>/backlog
 ```
 
-Skip the label creation. If the agent from step 3 is not Claude Code, set
-every `roles.*.launch` in `pipeline.yaml` to its `launch` line. Run
+Skip the label creation. Set `roles.implementer.launch`,
+`roles.reviewer.launch`, and `roles.triager.launch` from step 3. Above each
+line that differs from what `init` wrote, add a one-line comment with the date
+and the user's answer, the same convention step 7 uses for `stop_after`. Run
 `orchestratord validate <run-dir>/pipeline.yaml`.
 
 Carry the choice to step 9 as `SOURCE=github_issues` or
@@ -242,12 +274,12 @@ orchestratord doctor --config <run-dir>/pipeline.yaml \
 
 Every failing line comes with its fix. Apply fixes you can (create a dir, a
 label, re-sign a binary); hand the user the ones you cannot (a login, a
-folder-trust dialog: the trust step in 5). Re-run until it reports `0 failed`. The last check launches a real agent
+folder-trust dialog: the trust step in 5). Re-run until it reports `0 failed`. The last check launches each distinct agent line
 once to prove kickoff delivery; that is the point, let it.
 
-**Unattended permissions (Claude Code).** Codex and Grok take theirs from the
-flags in their launch line; skip this for them. Spawned Claude agents run without
-`--dangerously-skip-permissions`. If `~/.claude/settings.json` has no
+**Unattended permissions (Claude Code).** This applies when any role runs
+Claude Code. Codex and Grok take theirs from the flags in their launch line.
+Spawned Claude agents run without `--dangerously-skip-permissions`. If `~/.claude/settings.json` has no
 `permissions.allow` list covering `Bash, Edit, Write, Read, Glob, Grep,
 TodoWrite, BashOutput, KillShell, Task`, tell the user that without it agents
 stall on the first permission prompt, that it is global to every Claude
@@ -293,7 +325,8 @@ Write `STOP_AFTER` in its place.
 
 ## 10. Hand back
 
-Report, in under ten lines: repo, `<run-dir>`, daemon pane and port, which of
-the three was chosen (a reviewed local branch, a PR that stops before the
-merge, or the merge itself), and anything the user must undo later (the
-permissions list). Then return to `/start` step 2.
+Report, in under ten lines: repo, `<run-dir>`, daemon pane and port, which
+agent writes and which reviews, which of the three was chosen (a reviewed
+local branch, a PR that stops before the merge, or the merge itself), and
+anything the user must undo later (the permissions list). Then return to
+`/start` step 2.

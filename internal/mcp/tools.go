@@ -107,6 +107,7 @@ type AuditEntryView struct {
 	ToState   string `json:"to_state"`
 	Trigger   string `json:"trigger"`
 	Result    string `json:"result,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 func (h *handler) toTaskView(t store.Task) TaskView {
@@ -159,7 +160,7 @@ func secondsSince(now, then time.Time) *int {
 func toAuditView(a store.AuditEntry) AuditEntryView {
 	return AuditEntryView{
 		TS: a.TS.Format(time.RFC3339), FromState: a.FromState,
-		ToState: a.ToState, Trigger: a.Trigger, Result: a.Result,
+		ToState: a.ToState, Trigger: a.Trigger, Result: a.Result, Note: a.Note,
 	}
 }
 

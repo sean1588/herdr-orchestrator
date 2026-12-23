@@ -118,6 +118,9 @@ Run this each pass. Keep it cheap — most ticks do nothing but observe.
   not off. See "A task waiting on the user".
 - Confirm the daemon is alive: if `list_tasks` errors or its pane shows the
   process exited, the daemon is down.
+- When a task settles after an approving review, read `get_audit {issue}`.
+  If the approving row has a `note`, relay its findings to the user in the
+  report. The operator does not fix them or file issues for them on its own.
 
 > **Read liveness first.** Each task view carries `agent_status`
 > (`working`/`idle`/`blocked`/`done`), `agent_status_for_seconds`,

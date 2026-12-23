@@ -29,8 +29,11 @@ type fakeBackend struct {
 	spawnLog       []exec.Spawn
 	spawnErr       error             // if set, Spawn fails with it (models a SIGKILL'd subprocess error)
 	verdictOnSpawn map[string]string // role -> verdict JSON the spawned agent "writes" (see Spawn)
-	cleanups       []string          // taskIDs Cleanup was called with
-	cleanupErr     error
+	// verdictWrite, if set, writes that JSON instead of os.WriteFile. A test
+	// uses it to make the file unreadable after the decision has been read once.
+	verdictWrite func(path, body string) error
+	cleanups     []string // taskIDs Cleanup was called with
+	cleanupErr   error
 	// readFunc scripts pane reads (the no-progress confirmation read). Nil keeps
 	// the default: an empty, unchanging pane.
 	readFunc func(lines int) (string, error)
@@ -47,7 +50,16 @@ func (f *fakeBackend) Spawn(ctx context.Context, s exec.Spawn) (exec.Handle, err
 	// at spawn, exactly as a real agent would. The task file lives in the task
 	// dir, so its parent is where the verdict belongs.
 	if body, ok := f.verdictOnSpawn[s.Role]; ok {
-		_ = os.WriteFile(verdictPath(filepath.Dir(s.TaskFile), s.TaskID), []byte(body), 0o644)
+		path := verdictPath(filepath.Dir(s.TaskFile), s.TaskID)
+		write := f.verdictWrite
+		if write == nil {
+			write = func(path, body string) error {
+				return os.WriteFile(path, []byte(body), 0o644)
+			}
+		}
+		if err := write(path, body); err != nil {
+			return exec.Handle{}, err
+		}
 	}
 	return exec.Handle{PaneID: f.pane, Workdir: "/wt"}, nil
 }

@@ -35,7 +35,7 @@ func TestEscalation_CarriesCauseHistoryAndRecommendation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Drive the task into the alerting terminal the way a real timeout would.
-	if err := e.advance(context.Background(), task, "escalated", "blocked_timeout", ""); err != nil {
+	if err := e.advance(context.Background(), task, "escalated", "blocked_timeout", "", ""); err != nil {
 		t.Fatalf("advance: %v", err)
 	}
 	e.notifyTerminalAlert(context.Background(), task)
@@ -93,7 +93,7 @@ func TestEscalation_SurvivesDiagnosticFailures(t *testing.T) {
 	task := seedAt(t, st, "implementing", 0, nil)
 	task.PaneID = "w1:p1"
 	_ = st.UpdateTask(context.Background(), task)
-	if err := e.advance(context.Background(), task, "escalated", "timeout", ""); err != nil {
+	if err := e.advance(context.Background(), task, "escalated", "timeout", "", ""); err != nil {
 		t.Fatalf("advance: %v", err)
 	}
 	e.notifyTerminalAlert(context.Background(), task)
@@ -179,7 +179,7 @@ func TestStateEnteredAt_IsNotDisturbedByStatusWrites(t *testing.T) {
 	e.now = func() time.Time { return clock }
 
 	task := seedAt(t, st, "queued", 0, nil)
-	if err := e.advance(context.Background(), task, "implementing", "scheduled", ""); err != nil {
+	if err := e.advance(context.Background(), task, "implementing", "scheduled", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	entered := task.StateEnteredAt

@@ -135,7 +135,7 @@ func TestSourceSettlement(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.state == CancelState {
-				if err := e.advance(ctx, task, CancelState, "test", ""); err != nil {
+				if err := e.advance(ctx, task, CancelState, "test", "", ""); err != nil {
 					t.Fatal(err)
 				}
 			} else {

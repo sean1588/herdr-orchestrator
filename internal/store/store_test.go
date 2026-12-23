@@ -203,7 +203,7 @@ func TestAppendAuditOrder(t *testing.T) {
 	entries := []AuditEntry{
 		{TaskID: "issue-9", TS: time.Unix(1, 0).UTC(), FromState: "queued", ToState: "implementing", Trigger: "scheduled", Result: ""},
 		{TaskID: "issue-9", TS: time.Unix(2, 0).UTC(), FromState: "implementing", ToState: "pr_open", Trigger: "agent.done", Result: "pass"},
-		{TaskID: "issue-9", TS: time.Unix(3, 0).UTC(), FromState: "pr_open", ToState: "escalated", Trigger: "agent.done", Result: "fail"},
+		{TaskID: "issue-9", TS: time.Unix(3, 0).UTC(), FromState: "pr_open", ToState: "escalated", Trigger: "agent.done", Result: "fail", Note: "- Severity: Nit ..."},
 	}
 	// Append for a different task too, to ensure Audit filters by task.
 	if err := st.AppendAudit(ctx, AuditEntry{TaskID: "other", TS: time.Unix(5, 0).UTC(), FromState: "a", ToState: "b", Trigger: "x"}); err != nil {
@@ -225,7 +225,7 @@ func TestAppendAuditOrder(t *testing.T) {
 	for i, want := range entries {
 		g := got[i]
 		if g.TaskID != want.TaskID || g.FromState != want.FromState || g.ToState != want.ToState ||
-			g.Trigger != want.Trigger || g.Result != want.Result {
+			g.Trigger != want.Trigger || g.Result != want.Result || g.Note != want.Note {
 			t.Errorf("Audit[%d] = %+v, want %+v", i, g, want)
 		}
 		if !g.TS.Equal(want.TS) {
@@ -411,6 +411,96 @@ CREATE TABLE tasks (
 		t.Fatalf("second open listed %d tasks, want 1", len(tasks))
 	}
 	assertKeyColumn(t, again)
+}
+
+// A database created before audit.note opens, reads the old rows back with an
+// empty Note, and a second open is a no-op: the column is added once.
+func TestOpen_MigratesAuditNote(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+CREATE TABLE audit (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id    TEXT NOT NULL,
+    ts         TEXT NOT NULL,
+    from_state TEXT NOT NULL,
+    to_state   TEXT NOT NULL,
+    trigger    TEXT NOT NULL,
+    result     TEXT NOT NULL
+)`); err != nil {
+		t.Fatal(err)
+	}
+	const ts = "2026-01-02T03:04:05Z"
+	if _, err := db.Exec(`INSERT INTO audit (task_id, ts, from_state, to_state, trigger, result)
+		VALUES ('issue-1', ?, 'pr_open', 'approved', 'agent.done', 'approve')`, ts); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Audit(ctx, "issue-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Note != "" || got[0].FromState != "pr_open" || got[0].ToState != "approved" || got[0].Result != "approve" {
+		t.Fatalf("migrated row = %+v, want the pre-column row with an empty Note", got)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	got, err = again.Audit(ctx, "issue-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Note != "" {
+		t.Fatalf("second open row = %+v, want the same single row with an empty Note", got)
+	}
+	assertAuditNoteColumn(t, again)
+}
+
+func assertAuditNoteColumn(t *testing.T, st *Store) {
+	t.Helper()
+	rows, err := st.db.QueryContext(context.Background(), `PRAGMA table_info(audit)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		if name == "note" {
+			n++
+			if notnull != 1 {
+				t.Errorf("note notnull = %d, want 1", notnull)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("note columns = %d, want 1", n)
+	}
 }
 
 func TestCreateTask_OpaqueKeyRoundTrip(t *testing.T) {

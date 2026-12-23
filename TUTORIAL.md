@@ -28,14 +28,15 @@ You'll go from zero to:
 | Requirement | Why | Check |
 |---|---|---|
 | **Go 1.26+** | builds the binary (pure Go, no cgo) | `go version` |
-| **herdr**, and you run the orchestrator *inside a herdr pane* | the execution backend shells out to `herdr` to create worktrees/panes and spawn agents | `echo $HERDR_ENV` should print `1` |
+| **herdr**, with its server running | the execution backend shells out to `herdr` to create worktrees/panes and spawn agents | `herdr status` |
 | **`gh`** (GitHub CLI), authenticated | PR detection, issue reads, reviews, merge | `gh auth status` |
 | **An agent CLI on `PATH`** (default: `claude`) | the roles launch it to do the actual work | `which claude` |
 | **A local checkout** of the target repo | the agent works in a worktree branched from it | — |
 
-> **Important:** `run`, `recover`, and `daemon` must be launched **from within a
-> herdr pane** (so `HERDR_ENV=1`). The `validate` and `plan` commands are pure —
-> they touch nothing external and you can run them anywhere.
+> **Important:** `run`, `recover`, and `daemon` need a herdr server they can reach
+> (`herdr status`); starting them from a herdr pane is the simplest way to get
+> that. The `validate` and `plan` commands are pure — they touch nothing external
+> and you can run them anywhere.
 
 ---
 
@@ -227,9 +228,9 @@ Choose a small, self-contained, clearly-specified issue in your repo — the kin
 you'd hand a junior engineer with no follow-up questions. (That's exactly what
 the `triage` decision checks for; vague issues get routed to `needs_human`.)
 
-### 5.3 Launch from inside herdr
+### 5.3 Launch
 
-From a herdr pane (`echo $HERDR_ENV` → `1`):
+With the herdr server running (`herdr status`):
 
 ```bash
 ./orchestratord run \
@@ -264,7 +265,7 @@ The store is a normal SQLite file. Look at the task and its audit trail:
 
 ```bash
 sqlite3 ~/pipelines/orchestrator.db \
-  "SELECT issue, current_state, pr_number FROM tasks;"
+  "SELECT key, current_state, pr_number FROM tasks;"
 
 sqlite3 ~/pipelines/orchestrator.db \
   "SELECT ts, from_state, to_state, trigger, result
@@ -343,7 +344,7 @@ default**; enable it with `--mcp-listen`:
 ```
 
 It speaks **JSON-RPC 2.0 over HTTP** (the request/response subset of MCP's
-Streamable HTTP transport) on a single `/mcp` endpoint. Five tools:
+Streamable HTTP transport) on a single `/mcp` endpoint. Seven tools:
 
 | Tool | Args | What it does |
 |---|---|---|
@@ -353,6 +354,7 @@ Streamable HTTP transport) on a single `/mcp` endpoint. Five tools:
 | `cancel_task` | `key` | cancel the running drive; it settles to `cancelled` |
 | `enqueue_task` | `key` | (re-)drive a task: a cancelled or escalated task starts over; idempotent if running; refused if merged or closed |
 | `message_task` | `key`, `text` | submit one line at a running agent's idle prompt (verified like the kickoff; never into a dialog) |
+| `promote_task` | `key` | push the branch and open the pull request for a task whose `awaiting` is `open_pr`, then run its merge gates and halt before the merge. Refuses a task that is not waiting on that step |
 
 Smoke-test it with `curl`:
 
@@ -446,18 +448,19 @@ does the same on startup, so in practice you just restart the daemon.
 
 ## 11. Troubleshooting & gotchas
 
-- **"not running inside a herdr-managed pane" / backend errors** — you launched
-  `run`/`daemon` outside herdr. Start it from a herdr pane so `HERDR_ENV=1` and
-  the `herdr` CLI can reach the live session.
+- **`cannot reach the herdr server`** — the herdr server is not running or not
+  reachable from this shell. Start herdr, check with `herdr status`, and run
+  `orchestratord doctor` for the full report.
 - **The agent sits idle after spawn** — the kickoff is delivered as a single line
   after a short submit delay; if you've heavily customized the launch command,
   confirm the agent actually received and submitted it. (The shipped path handles
   the Ink-TUI "swallowed Enter" quirk automatically.)
 - **Unattended runs stall on permission prompts** — a coding agent gates each
   shell command by default. For hands-off runs, pre-authorize it: a
-  `permissions.allow` list (`Bash`, `Edit`, `Write`, `Read`, `Glob`, `Grep`) in
-  `~/.claude/settings.json`, plus a pre-accepted trust entry for the worktree
-  path. Revert temporary global settings after the run.
+  `permissions.allow` list (`Bash`, `Edit`, `Write`, `Read`, `Glob`, `Grep`,
+  `TodoWrite`, `BashOutput`, `KillShell`, `Task`) in `~/.claude/settings.json`,
+  plus a pre-accepted trust entry for the worktree path. Revert temporary global
+  settings after the run.
 - **`implementing` times out on big tasks** — the default `implementing` timeout
   is 45m and a high global agent "effort" setting makes turns slow. Bump the
   state's `timeout` in your config, or lower the agent's effort for the run.
@@ -473,11 +476,11 @@ does the same on startup, so in practice you just restart the daemon.
 ## Where to go next
 
 - **[docs/DESIGN.md](docs/DESIGN.md)** and **[docs/WORKFLOW.md](docs/WORKFLOW.md)** — the design in depth: the engine, the review→merge
-  loop, the safety invariants, and the full MCP reference.
+  loop, and the safety invariants.
+- **[docs/CLI.md](docs/CLI.md)** — every command and the full MCP reference.
 - **[ROADMAP.md](ROADMAP.md)** — what's built and what's deferred (e.g. cross-task
   memory), plus the tracked debt backlog.
 - **[CLAUDE.md](CLAUDE.md)** — build/test/convention rules if you plan to hack on
   the orchestrator itself.
-- **`workflow.schema.json`** — the authoritative schema for authoring your own
-  workflows.
-```
+- **`internal/config/workflow.schema.json`** — the authoritative schema for
+  authoring your own workflows.

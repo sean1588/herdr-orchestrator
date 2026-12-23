@@ -60,6 +60,19 @@ func TestEmbeddedExampleSetsStopAfter(t *testing.T) {
 	}
 }
 
+// The engine writes this heading into a re-review's task file. The rubric
+// tells the reviewer what that section means, so the two strings are one
+// constant: a rubric edit that renames the section fails here.
+func TestEmbeddedReviewRubricNamesPreviousRoundHeading(t *testing.T) {
+	data, err := FS.ReadFile("prompts/review.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), engine.PreviousRoundHeading) {
+		t.Errorf("prompts/review.md does not contain the engine heading %q", engine.PreviousRoundHeading)
+	}
+}
+
 func TestEmbeddedExampleContainsPlaceholders(t *testing.T) {
 	data, err := FS.ReadFile("default-pipeline.yaml")
 	if err != nil {

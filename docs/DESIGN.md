@@ -39,10 +39,12 @@ Past `pr_open` the engine runs the rest of the pipeline:
 
 - **Review (a `decision`).** Entering `pr_open` spawns the `reviewer` role with a
   task file built from the decision's **rubric** (e.g. `prompts/review.md`,
-  resolved relative to the config file) plus a pointer to the PR. The reviewer
-  writes a **verdict file** — `{"verdict": "...", "feedback": "..."}` — and on
+  resolved relative to the config file) plus a pointer to the PR. A re-review's
+  task file also carries the previous round's findings. The reviewer writes a
+  **verdict file** — `{"verdict": "...", "feedback": "..."}` — and on
   `agent.done` the engine reads it, validates the verdict against the decision's
   declared `verdicts`, and branches. The engine reads a verdict; it never judges.
+  Minor findings block on the first review only.
 - **Changes requested.** `changes_requested` resumes the implementer carrying the
   reviewer's `feedback`, and loops back to `pr_open` only once the PR head has
   actually moved (`pr_exists` + `github_commits`) — an agent that reports done

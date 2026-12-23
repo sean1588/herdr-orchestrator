@@ -105,6 +105,11 @@ func decisionForState(st config.State) string {
 	return ""
 }
 
+// PreviousRoundHeading is the section a re-review's task file uses to quote
+// the previous round's feedback. The review rubric names this same heading;
+// the embedded-rubric test asserts it still contains it.
+const PreviousRoundHeading = "## Previous round"
+
 // decisionNote is the feedback recorded on the audit row of a transition.
 // Only agent.done leaving a state that evaluates a decision has any: that
 // file is the verdict evaluateDecision just accepted, and it is still on
@@ -126,11 +131,39 @@ func (e *Engine) decisionNote(task *store.Task, trigger string) string {
 	return v.Feedback
 }
 
+// previousRound is the feedback the last review in this drive left while
+// leaving the state the reviewer is about to be spawned in. The note is the
+// audit copy of that feedback: the verdict file is deleted when this spawn
+// starts, and the row survives it. A redrive starts a new drive, so rows at
+// or before the latest operator.redrive do not count, and a row with an empty
+// note never does. No such row means a first review, and the task file stays
+// as it is without one.
+func (e *Engine) previousRound(ctx context.Context, task *store.Task) (string, error) {
+	rows, err := e.store.Audit(ctx, task.ID)
+	if err != nil {
+		return "", err
+	}
+	start := 0
+	for i, r := range rows {
+		if r.Trigger == "operator.redrive" {
+			start = i + 1
+		}
+	}
+	note := ""
+	for _, r := range rows[start:] {
+		if r.FromState == task.CurrentState && r.Note != "" {
+			note = r.Note
+		}
+	}
+	return note, nil
+}
+
 // reviewerTask builds the reviewer's context file (the decision rubric, a
 // pointer at the handed-over change, and the task title and body) and a
-// single-line kickoff instructing it to write the verdict file. The task text
-// comes from the source, the same way triageTask gets it, so review does not
-// depend on `gh issue view`.
+// single-line kickoff instructing it to write the verdict file. A re-review
+// also quotes the previous round's feedback between the change pointer and
+// the task text. The task text comes from the source, the same way triageTask
+// gets it, so review does not depend on `gh issue view`.
 func (e *Engine) reviewerTask(ctx context.Context, task *store.Task, decisionName string) (taskFile, kickoff string, err error) {
 	d := e.wf.Decisions[decisionName]
 	rubric, err := e.readRubric(d.Impl.Rubric)
@@ -141,10 +174,18 @@ func (e *Engine) reviewerTask(ctx context.Context, task *store.Task, decisionNam
 	if err != nil {
 		return "", "", fmt.Errorf("review: fetch source item %q: %w", task.Key, err)
 	}
+	prev, err := e.previousRound(ctx, task)
+	if err != nil {
+		return "", "", fmt.Errorf("decision %q: previous round: %w", decisionName, err)
+	}
 	art := e.artifactOf(task)
+	change := art.reviewPointer()
+	if prev != "" {
+		change += "\n\n" + PreviousRoundHeading + "\n\n" + prev
+	}
 	path := filepath.Join(e.taskDir, "review-task-"+task.ID+".md")
 	body := fmt.Sprintf("%s\n\n%s\n\n## Task under review\n\n# %s\n\n%s\n",
-		rubric, art.reviewPointer(), item.Title, item.Body)
+		rubric, change, item.Title, item.Body)
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		return "", "", fmt.Errorf("write review task file: %w", err)
 	}

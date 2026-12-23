@@ -108,16 +108,34 @@ Severity:
 Work the issue you were given. Something outside the issue's scope is at most a
 Nit that says "file separately". Do not ask the implementer to widen the change.
 
+## First review or re-review
+
+If this file has a "## Previous round" section, this is a re-review. Otherwise it
+is the first review.
+
+**First review.** Run the four passes over the whole change.
+
+**Re-review.** The findings of the previous round are quoted under "Previous
+round". Go through them one by one and check whether the change now addresses
+each. Then run the four passes over only what the rework changed (the commits
+after the previous round). Do not raise anything new on code that was already
+there in the previous round unless it is a Block.
+
 ## Verdict
 
 Decide exactly one:
 
-- **approve**: no Block and no Major. Put any Minor and Nit findings in
-  `feedback` as non-blocking notes.
-- **request_changes**: at least one Block or Major. `feedback` is the numbered
-  list of findings, most severe first. It is forwarded verbatim to the
-  implementer, who reads only that text, so every item must say what to change
-  and where.
+- **approve**: on a first review, no Block, Major, or Minor. On a re-review,
+  every Block and Major from the previous round is addressed and the rework
+  introduced no Block or Major. Put every remaining finding in `feedback` as a
+  non-blocking note: Nits always, and on a re-review any Minor that is still
+  open or new.
+- **request_changes**: on a first review, at least one Block, Major, or Minor.
+  On a re-review, a Block or Major from the previous round that is not
+  addressed, or a new Block or Major in what the rework changed. `feedback` is
+  the numbered list of findings, most severe first. It is forwarded verbatim to
+  the implementer, who reads only that text, so every item must say what to
+  change and where.
 - **escalate**: a human has to decide. The approach is fundamentally wrong, the
   issue is ambiguous in a way the implementer cannot resolve alone, or the
   judgment is beyond what you can make confidently. Say what the human must

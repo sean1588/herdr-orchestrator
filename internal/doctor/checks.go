@@ -667,15 +667,15 @@ func checkStore(ctx context.Context, env Env) Result {
 // delivery has broken twice from underneath us — once when herdr's CLI changed,
 // once when Claude Code stopped accepting typed text — and both times the
 // failure was discovered by tasks escalating with no work done, ten minutes at a
-// time. It launches the real agent in a scratch workspace and proves a kickoff
-// is actually accepted, in seconds, before any task is at stake.
+// time. It launches each distinct role launch line in a scratch workspace and
+// proves a kickoff is actually accepted, in seconds, before any task is at stake.
 func checkKickoffDelivery(ctx context.Context, env Env) Result {
 	const name = "kickoff-delivery"
 	if env.Smoker == nil {
 		return skip(name, "no execution backend wired")
 	}
-	launch := firstLaunch(env.Workflow)
-	if len(launch) == 0 {
+	lines := distinctLaunches(env.Workflow)
+	if len(lines) == 0 {
 		return skip(name, "no role declares a launch command")
 	}
 
@@ -683,6 +683,8 @@ func checkKickoffDelivery(ctx context.Context, env Env) Result {
 	// behavior depends on its directory (Claude Code's folder-trust dialog appears
 	// only where no ancestor is trusted), so a smoke test run anywhere else can
 	// pass while every spawn dies, or fail for a reason no task will ever hit.
+	// Every line is smoked in this one directory. A failure does not stop the
+	// rest: one doctor run should name every broken line.
 	dir := env.TempDir
 	if dir == "" {
 		parent := spawnsDir(env)
@@ -698,20 +700,39 @@ func checkKickoffDelivery(ctx context.Context, env Env) Result {
 		dir = d
 	}
 
-	if err := env.Smoker.SmokeKickoff(ctx, dir, launch, smokeKickoffText); err != nil {
-		return fail(name, fmt.Sprintf("%s did not accept a kickoff in %s: %v", strings.Join(launch, " "), dir, err),
+	var accepted, failed []string
+	for _, line := range lines {
+		shown := strings.Join(line.argv, " ")
+		err := env.Smoker.SmokeKickoff(ctx, dir, line.argv, smokeKickoffText)
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%s) did not accept a kickoff in %s: %v",
+				shown, strings.Join(line.roles, ", "), dir, err))
+			continue
+		}
+		accepted = append(accepted, fmt.Sprintf("%s accepted a kickoff", shown))
+	}
+	if len(failed) > 0 {
+		return fail(name, strings.Join(failed, "; "),
 			"this is the failure that escalates tasks having done nothing. If the agent opened a first-launch "+
 				"dialog in that directory (e.g. a folder-trust prompt), launch it once by hand in the worktrees "+
 				"dir and accept. Otherwise check the agent CLI version and that it starts cleanly by hand in a "+
 				"herdr pane; if it opens but ignores the kickoff, its input handling has changed and "+
 				"exec.deliverKickoff needs a new delivery method")
 	}
-	return pass(name, fmt.Sprintf("%s accepted a kickoff", strings.Join(launch, " ")))
+	return pass(name, strings.Join(accepted, "; "))
 }
 
-// firstLaunch returns the launch argv of the alphabetically-first role, so the
-// smoke test is deterministic across runs (map iteration is not).
-func firstLaunch(wf *config.Workflow) []string {
+// launchLine is one distinct roles.*.launch argv and the roles that share it.
+type launchLine struct {
+	argv  []string
+	roles []string
+}
+
+// distinctLaunches returns each distinct launch argv once, ordered by the
+// alphabetically-first role that uses it, with those roles' names. Roles with
+// no launch are ignored. The same argv, element for element, is one line.
+// Map iteration never decides the order.
+func distinctLaunches(wf *config.Workflow) []launchLine {
 	if wf == nil {
 		return nil
 	}
@@ -719,12 +740,22 @@ func firstLaunch(wf *config.Workflow) []string {
 	for n := range wf.Roles {
 		names = append(names, n)
 	}
-	for _, n := range sortedStrings(names) {
-		if len(wf.Roles[n].Launch) > 0 {
-			return wf.Roles[n].Launch
+	var lines []launchLine
+	for _, name := range sortedStrings(names) {
+		argv := wf.Roles[name].Launch
+		if len(argv) == 0 {
+			continue
 		}
+		i := slices.IndexFunc(lines, func(l launchLine) bool {
+			return slices.Equal(l.argv, argv)
+		})
+		if i < 0 {
+			lines = append(lines, launchLine{argv: argv, roles: []string{name}})
+			continue
+		}
+		lines[i].roles = append(lines[i].roles, name)
 	}
-	return nil
+	return lines
 }
 
 func firstLine(b []byte) string {

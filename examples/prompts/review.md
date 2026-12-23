@@ -26,8 +26,13 @@ the evidence.
 
 ## Four passes
 
-Work through these in order. Each pass has a different question; do not let
-the first one you notice crowd out the others.
+If your CLI can run subagents, run the four passes in parallel, one subagent
+per pass. Give each one the commands under "Gather", the task text, its own
+pass from the list below, the findings format, and, for the Structure pass, the
+engineering principles. Each returns findings only. If your CLI cannot run
+subagents, work through the four passes yourself, in order. Either way each
+pass has a different question; do not let the first thing noticed crowd out the
+others.
 
 **1. Structure.** Does this change make the codebase simpler or more tangled?
 Apply the engineering principles below. Ask: what would the code look like
@@ -102,16 +107,33 @@ Severity:
 
 - **Block**: wrong, or an acceptance criterion is unmet; must not merge as is.
 - **Major**: a real problem worth fixing before merge.
-- **Minor**: worth addressing, not blocking.
+- **Minor**: worth addressing. Blocks on a first review only.
 - **Nit**: cosmetic or preference.
 
 Work the issue you were given. Something outside the issue's scope is at most a
 Nit that says "file separately". Do not ask the implementer to widen the change.
 
+## Verify every finding
+
+Before you decide the verdict, check each finding yourself, whoever produced
+it. This step removes or downgrades findings. It never adds one.
+
+- Open the cited file and lines. If the code does not show what the finding
+  claims, drop the finding.
+- If the finding says an acceptance criterion is unmet or a test fails, run
+  the test or the command. If it passes, drop the finding.
+- A Structure finding that cites no principle, or a Consistency finding that
+  cites no `file:line` reference, is a Nit.
+- A finding about something outside the task's scope is a Nit that says
+  "file separately".
+- Merge findings that describe the same problem into one.
+
+The verdict is decided from the findings that survive.
+
 ## First review or re-review
 
-If this file has a "## Previous round" section, this is a re-review. Otherwise it
-is the first review.
+If this file has a section headed Previous round, this is a re-review. Otherwise
+it is the first review.
 
 **First review.** Run the four passes over the whole change.
 
@@ -141,6 +163,6 @@ Decide exactly one:
   judgment is beyond what you can make confidently. Say what the human must
   decide.
 
-Prefer `request_changes` over `approve` when in doubt, and `escalate` over
-guessing. When nothing is wrong, say so plainly and approve; a review that
-invents a Major to seem thorough costs the pipeline a full round.
+A finding you could not confirm is dropped, not kept in doubt. Prefer
+`escalate` over guessing. When nothing is wrong, say so plainly and approve; a
+review that invents a Major to seem thorough costs the pipeline a full round.

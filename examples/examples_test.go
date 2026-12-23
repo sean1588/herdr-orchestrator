@@ -60,16 +60,21 @@ func TestEmbeddedExampleSetsStopAfter(t *testing.T) {
 	}
 }
 
-// The engine writes this heading into a re-review's task file. The rubric
-// tells the reviewer what that section means, so the two strings are one
-// constant: a rubric edit that renames the section fails here.
+// The engine writes PreviousRoundHeading into a re-review's task file. The
+// rubric names that section without the markdown heading, so a search for the
+// heading does not treat the rubric itself as a re-review.
 func TestEmbeddedReviewRubricNamesPreviousRoundHeading(t *testing.T) {
 	data, err := FS.ReadFile("prompts/review.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), engine.PreviousRoundHeading) {
-		t.Errorf("prompts/review.md does not contain the engine heading %q", engine.PreviousRoundHeading)
+	body := string(data)
+	name := strings.TrimPrefix(engine.PreviousRoundHeading, "## ")
+	if !strings.Contains(body, name) {
+		t.Errorf("prompts/review.md does not contain %q", name)
+	}
+	if strings.Contains(body, engine.PreviousRoundHeading) {
+		t.Errorf("prompts/review.md contains the heading %q", engine.PreviousRoundHeading)
 	}
 }
 

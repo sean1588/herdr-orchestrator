@@ -2,22 +2,27 @@
 
 [![CI](https://github.com/sean1588/herdr-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/sean1588/herdr-orchestrator/actions/workflows/ci.yml)
 
-Turns GitHub issues into merged pull requests, unattended.
+Turns tasks into reviewed code, unattended. You choose where it stops: a
+reviewed branch, an open PR, or a merged one.
 
-Label an issue, and a daemon spawns a coding agent in its own git worktree,
-waits for the PR, spawns a second agent to review it against a rubric, sends it
-back with the findings until it passes, and squash-merges once CI is green and
-the branch is mergeable. Every state, gate, and timeout is in one YAML file. Every
-merge is decided by GitHub's own signals, never by an agent's say-so.
+Queue a task (from a GitHub issue or a local backlog), and a daemon spawns a
+coding agent in its own git worktree, then a second agent to review the work
+against a rubric, and sends it back with the findings until it passes. By
+default it stops at an open pull request. If you opt in, it squash-merges once
+CI is green and the branch is mergeable. Every state, gate, and timeout is in one
+YAML file. Every merge is decided by GitHub's own signals, never by an agent's
+say-so.
 
 Agents run in [herdr](https://herdr.dev) panes, so you can watch any of them
 work, and the daemon exposes a small control surface you can drive from Claude
 Code or `curl`.
 
+<a href="docs/architecture-light.svg?raw=true">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
   <img alt="Architecture: tasks from GitHub issues or a local backlog reach the orchestratord daemon (scheduler, engine, task store, MCP control server). The engine spawns agents in herdr panes, which push a branch and open a pull request on GitHub. The engine reads PR status and CI back, and merges only when you opt in and the gate passes. A supervising agent watches and steers tasks through the MCP control server." src="docs/architecture-light.svg">
 </picture>
+</a>
 
 ## Get started
 

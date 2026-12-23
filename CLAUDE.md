@@ -21,7 +21,7 @@ a dependency without a named reason in the PR.
 ## Conventions
 
 - Small interfaces at package boundaries (`exec.ExecutionBackend`,
-  `github.Client`, `source.IssueSource`, `classify.PaneClassifier`). The engine
+  `github.Client`, `source.Source`, `classify.PaneClassifier`). The engine
   depends on interfaces, never on herdr or `gh` concretely.
 - `context.Context` is the first argument of anything that does I/O or can
   block; honor cancellation. Timeouts are config-driven, never constants.

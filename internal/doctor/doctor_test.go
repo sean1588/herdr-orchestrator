@@ -53,18 +53,26 @@ states:
 
 type fakeSmoker struct {
 	err       error
+	fail      func(launch []string) error // if set, decides the error per call
 	calls     int
 	launch    []string
+	launches  [][]string
 	dir       string
+	dirs      []string
 	dirExists bool // whether dir existed when the smoke test ran in it
 }
 
 func (f *fakeSmoker) SmokeKickoff(ctx context.Context, dir string, launch []string, kickoff string) error {
 	f.calls++
-	f.launch = launch
+	f.launch = slices.Clone(launch)
+	f.launches = append(f.launches, f.launch)
 	f.dir = dir
+	f.dirs = append(f.dirs, dir)
 	_, err := os.Stat(dir)
 	f.dirExists = err == nil
+	if f.fail != nil {
+		return f.fail(launch)
+	}
 	return f.err
 }
 
@@ -640,19 +648,193 @@ func TestFailedIgnoresWarnings(t *testing.T) {
 	}
 }
 
-// The smoke test must exercise a role's real launch argv, picked deterministically
-// (map iteration is not) so the report does not vary run to run.
-func TestKickoffSmokeUsesADeterministicRoleLaunch(t *testing.T) {
+// Two roles that share an argv are one line. A third role with a different argv
+// is a second smoke, and the passing message names both lines.
+func TestKickoffDeliverySmokesEachDistinctLine(t *testing.T) {
+	env, _ := healthyEnv(t)
+	env.Workflow = &config.Workflow{Roles: map[string]config.Role{
+		"implementer": {Launch: []string{"grok", "--always-approve"}},
+		"reviewer":    {Launch: []string{"claude", "--model", "opus"}},
+		"triager":     {Launch: []string{"claude", "--model", "opus"}},
+	}}
+	smoker := &fakeSmoker{}
+	env.Smoker = smoker
+
+	got := checkKickoffDelivery(context.Background(), env)
+
+	if got.Status != StatusPass {
+		t.Fatalf("kickoff-delivery = %s (%s), want pass", got.Status, got.Detail)
+	}
+	want := [][]string{{"grok", "--always-approve"}, {"claude", "--model", "opus"}}
+	if !slices.EqualFunc(smoker.launches, want, slices.Equal) {
+		t.Fatalf("smoked %v, want one call per distinct argv %v", smoker.launches, want)
+	}
+	for _, line := range []string{"grok --always-approve", "claude --model opus"} {
+		if !strings.Contains(got.Detail, line) {
+			t.Errorf("detail = %q, want it to name %q", got.Detail, line)
+		}
+	}
+	if len(smoker.dirs) != 2 || smoker.dirs[0] != env.TempDir || smoker.dirs[1] != env.TempDir {
+		t.Errorf("smoke dirs = %v, want both in the one scratch dir %s", smoker.dirs, env.TempDir)
+	}
+}
+
+// Three roles with one argv are one line: a single smoke, and a pass.
+func TestKickoffDeliverySharedLaunchSmokesOnce(t *testing.T) {
+	env, _ := healthyEnv(t)
+	env.Workflow = &config.Workflow{Roles: map[string]config.Role{
+		"implementer": {Launch: []string{"claude"}},
+		"reviewer":    {Launch: []string{"claude"}},
+		"triager":     {Launch: []string{"claude"}},
+	}}
+	smoker := &fakeSmoker{}
+	env.Smoker = smoker
+
+	got := checkKickoffDelivery(context.Background(), env)
+
+	if got.Status != StatusPass {
+		t.Fatalf("kickoff-delivery = %s (%s), want pass", got.Status, got.Detail)
+	}
+	if smoker.calls != 1 {
+		t.Fatalf("smoker calls = %d, want 1", smoker.calls)
+	}
+	if !strings.Contains(got.Detail, "claude accepted a kickoff") {
+		t.Errorf("detail = %q, want it to name the line", got.Detail)
+	}
+}
+
+// A line that accepts a kickoff does not excuse one that does not, and a failure
+// does not stop the remaining lines. The result stays one row: it names each
+// broken line, the roles that use it, and the error.
+func TestKickoffDeliveryReportsEveryBrokenLine(t *testing.T) {
+	claude := []string{"claude", "--model", "opus", "--effort", "high"}
+	grok := []string{"grok", "--always-approve"}
 	wf := &config.Workflow{Roles: map[string]config.Role{
+		"implementer": {Launch: grok},
+		"reviewer":    {Launch: claude},
+		"triager":     {Launch: claude},
+	}}
+	claudeErr := errors.New("agent still unknown")
+	grokErr := errors.New("grok refused")
+
+	t.Run("later line fails", func(t *testing.T) {
+		env, _ := healthyEnv(t)
+		env.Workflow = wf
+		smoker := &fakeSmoker{fail: func(launch []string) error {
+			if slices.Equal(launch, claude) {
+				return claudeErr
+			}
+			return nil
+		}}
+		env.Smoker = smoker
+
+		got := checkKickoffDelivery(context.Background(), env)
+
+		if got.Status != StatusFail {
+			t.Fatalf("kickoff-delivery = %s (%s), want fail", got.Status, got.Detail)
+		}
+		want := [][]string{grok, claude}
+		if !slices.EqualFunc(smoker.launches, want, slices.Equal) {
+			t.Fatalf("smoked %v, want both lines even though the second failed", smoker.launches)
+		}
+		wantDetail := fmt.Sprintf("claude --model opus --effort high (reviewer, triager) did not accept a kickoff in %s: %v",
+			env.TempDir, claudeErr)
+		if got.Detail != wantDetail {
+			t.Errorf("detail = %q, want %q", got.Detail, wantDetail)
+		}
+		if !strings.Contains(got.Fix, "first-launch dialog") {
+			t.Errorf("fix = %q, want today's fix text", got.Fix)
+		}
+	})
+
+	t.Run("every line fails", func(t *testing.T) {
+		env, _ := healthyEnv(t)
+		env.Workflow = wf
+		smoker := &fakeSmoker{fail: func(launch []string) error {
+			switch {
+			case slices.Equal(launch, grok):
+				return grokErr
+			case slices.Equal(launch, claude):
+				return claudeErr
+			default:
+				return errors.New("unexpected launch")
+			}
+		}}
+		env.Smoker = smoker
+
+		got := checkKickoffDelivery(context.Background(), env)
+
+		if got.Status != StatusFail {
+			t.Fatalf("kickoff-delivery = %s (%s), want fail", got.Status, got.Detail)
+		}
+		want := [][]string{grok, claude}
+		if !slices.EqualFunc(smoker.launches, want, slices.Equal) {
+			t.Fatalf("smoked %v, want both lines", smoker.launches)
+		}
+		wantDetail := fmt.Sprintf(
+			"grok --always-approve (implementer) did not accept a kickoff in %s: %v; claude --model opus --effort high (reviewer, triager) did not accept a kickoff in %s: %v",
+			env.TempDir, grokErr, env.TempDir, claudeErr)
+		if got.Detail != wantDetail {
+			t.Errorf("detail = %q, want %q", got.Detail, wantDetail)
+		}
+	})
+}
+
+// The smoke order follows the alphabetically-first role of each line, every
+// run. Map iteration must not decide it. A shared argv is one line; a shorter
+// argv that shares a prefix is another.
+func TestKickoffDeliverySmokeOrderIsStable(t *testing.T) {
+	env, _ := healthyEnv(t)
+	env.Workflow = &config.Workflow{Roles: map[string]config.Role{
 		"zulu":        {Launch: []string{"zulu-agent"}},
 		"implementer": {Launch: []string{"claude", "--flag"}},
-		"reviewer":    {Launch: []string{"reviewer-agent"}},
+		"reviewer":    {Launch: []string{"claude", "--flag"}},
+		"triager":     {Launch: []string{"claude"}},
+		"skipped":     {},
 	}}
+	want := [][]string{{"claude", "--flag"}, {"claude"}, {"zulu-agent"}}
+	var detail string
 	for i := 0; i < 20; i++ {
-		got := firstLaunch(wf)
-		if fmt.Sprint(got) != fmt.Sprint([]string{"claude", "--flag"}) {
-			t.Fatalf("firstLaunch = %v on iteration %d, want the alphabetically-first role's argv", got, i)
+		smoker := &fakeSmoker{}
+		env.Smoker = smoker
+		got := checkKickoffDelivery(context.Background(), env)
+		if got.Status != StatusPass {
+			t.Fatalf("iteration %d: kickoff-delivery = %s (%s), want pass", i, got.Status, got.Detail)
 		}
+		if !slices.EqualFunc(smoker.launches, want, slices.Equal) {
+			t.Fatalf("iteration %d: smoked %v, want %v", i, smoker.launches, want)
+		}
+		if i == 0 {
+			detail = got.Detail
+			continue
+		}
+		if got.Detail != detail {
+			t.Fatalf("iteration %d detail = %q, want %q", i, got.Detail, detail)
+		}
+	}
+	if detail != "claude --flag accepted a kickoff; claude accepted a kickoff; zulu-agent accepted a kickoff" {
+		t.Errorf("detail = %q, want the lines in role order", detail)
+	}
+}
+
+// No declared launch is a skip, with the same message as before, and nothing
+// is launched. --quick never reaches the check; that is covered separately.
+func TestKickoffDeliverySkipsWhenNoRoleLaunches(t *testing.T) {
+	env, _ := healthyEnv(t)
+	env.Workflow = &config.Workflow{Roles: map[string]config.Role{
+		"implementer": {},
+		"reviewer":    {Launch: nil},
+	}}
+	smoker := &fakeSmoker{}
+	env.Smoker = smoker
+
+	got := checkKickoffDelivery(context.Background(), env)
+
+	if got.Status != StatusSkip || got.Detail != "no role declares a launch command" {
+		t.Fatalf("kickoff-delivery = %s (%s), want skip with today's message", got.Status, got.Detail)
+	}
+	if smoker.calls != 0 {
+		t.Errorf("smoker calls = %d, want 0", smoker.calls)
 	}
 }
 

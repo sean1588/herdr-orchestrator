@@ -135,7 +135,7 @@ func TestEmbeddedExampleDefaultGateOmitsApprovals(t *testing.T) {
 	}
 }
 
-// The launch line each verified agent runs under, as README.md "Which agent"
+// The launch line each verified agent runs under, as RUNBOOK.md "Agents other than Claude Code"
 // and the comment above roles: in default-pipeline.yaml give it.
 func TestEmbeddedExampleValidatesWithEachAgentLaunch(t *testing.T) {
 	data, err := FS.ReadFile("default-pipeline.yaml")

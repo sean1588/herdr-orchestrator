@@ -26,12 +26,12 @@ Code or `curl`.
 
 ## Get started
 
-You need three things installed: [herdr](https://herdr.dev)
-(`curl -fsSL https://herdr.dev/install.sh | sh`; herdr 0.8.2–0.9.3 tested, and
-`doctor` warns on a newer one), the [GitHub CLI](https://cli.github.com)
-logged in, and a coding agent CLI herdr can drive: Claude Code, Codex CLI, or
-Grok CLI ([Which agent](#which-agent)). Everything else is set up for you.
-`/start` itself runs in [Claude Code](https://claude.com/claude-code).
+You need:
+
+- [herdr](https://herdr.dev), tested on 0.8.2–0.9.3:
+  `curl -fsSL https://herdr.dev/install.sh | sh`
+- the [GitHub CLI](https://cli.github.com), logged in
+- [Claude Code](https://claude.com/claude-code), which runs `/start`
 
 Open herdr, and from a pane inside it:
 
@@ -47,60 +47,22 @@ Then:
 /start owner/repo
 ```
 
-`/start` installs the daemon, points it at your repo (creating the repo if you
-don't have one), and asks which agent writes the code and which reviews it,
-where tasks come from, and how far it should go on its own — a reviewed local
-branch, a PR that stops before the merge, or the merge itself. It checks the
-whole environment with `orchestratord doctor`, and starts. It then asks what to
-work on. That question covers tasks in files as well as issues: **plan
-something new**, and it works them out with you, records which depend on which,
-and feeds them in; or **run work you already have**, and it queues the ones
-you name. After that it supervises until the queue drains and only speaks up
-when something needs you.
+`/start` installs the daemon, points it at your repo, and asks three questions:
 
-Prefer to drive it yourself? Every step is plain
-markdown and plain commands: [TUTORIAL.md](TUTORIAL.md) walks through it by
-hand, and [RUNBOOK.md](RUNBOOK.md) is the reference the agent operates from
-(written for it, readable by you).
+1. **Which agent writes the code, and which reviews it?** Claude Code, Codex
+   CLI, or Grok CLI, with a model and effort for each.
+2. **Where do tasks come from?** GitHub issues, or files in a
+   [local backlog](RUNBOOK.md#local-backlog).
+3. **Where does each task stop?** A reviewed branch, an open PR, or a merge.
 
-### Which agent
+It checks the environment, starts the daemon, and asks what to work on: plan
+something new with you, or run tasks you already have. Then it supervises until
+the queue is empty and speaks up only when something needs you.
 
-Each role runs its `roles.*.launch` argv verbatim. For unattended runs:
+To do each step by hand, follow [TUTORIAL.md](TUTORIAL.md). To install only the
+binary, see [docs/CLI.md](docs/CLI.md#install).
 
-| Agent | `launch` | Trusts the repo via |
-|---|---|---|
-| Claude Code | `["claude"]` (permissions come from the allow-list the setup skill writes to `~/.claude/settings.json`) | its folder-trust prompt, once per repo; `~/.claude.json` |
-| Codex CLI | `["codex", "-a", "never", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]` (network on so `git push` and `gh` work inside the sandbox) | its folder-trust prompt, once per repo; `[projects."<repo>"] trust_level = "trusted"` in `~/.codex/config.toml` |
-| Grok CLI | `["grok", "--always-approve"]` | `~/.grok/trusted_folders.toml`; no prompt was observed |
-
-End-to-end runs, issue to merged PR, have been dogfooded with Claude Code only.
-Codex and Grok were verified on herdr 0.9.3 through launch, detection, and
-prompt acceptance. Claude Code is the default for every role; setup asks which
-agent writes the code and which reviews it, so the two can differ, and takes a
-model and effort for each.
-
-## Install
-
-`/start` does this for you. By hand: download a prebuilt binary for macOS or
-Linux (amd64 / arm64) from the
-[releases page](https://github.com/sean1588/herdr-orchestrator/releases) into
-any directory on your `PATH`, for example:
-
-```sh
-VERSION=v0.4.0   # pick the latest from the releases page
-mkdir -p ~/.local/bin
-curl -fsSL "https://github.com/sean1588/herdr-orchestrator/releases/download/${VERSION}/orchestratord_${VERSION}_darwin_arm64.tar.gz" \
-  | tar -xz -C ~/.local/bin orchestratord
-orchestratord version
-```
-
-The binaries are unsigned; a tarball fetched in a browser needs
-`xattr -d com.apple.quarantine ~/.local/bin/orchestratord` on macOS. Each release
-carries a `checksums.txt`. Or, with Go 1.26+:
-`go install github.com/sean1588/herdr-orchestrator/cmd/orchestratord@latest`
-(`orchestratord version` then prints `dev`; only release binaries carry a tag).
-
-## What it does with an issue
+## What happens to a task
 
 ```
 intake ──triage──▶ queued ──▶ implementing ──PR opened──▶ pr_open ──review──▶ approved
@@ -112,23 +74,18 @@ anything that stalls, exhausts its retries, or needs a human ──▶ escalated
 
 Triage and review are agent decisions against rubrics you can edit. The step
 into `merging` is a gate on GitHub's checks and mergeability, and the config
-validator refuses any workflow where a merge could be reached another way. By
-default the pipeline opens a PR and stops before the merge (`stop_after: pr`).
-`stop_after: branch` stops at a reviewed local branch, with nothing pushed and
-no PR opened; `stop_after: merge` merges. `dry_run` is the deprecated alias of
-`stop_after`.
-
-Tasks can also come from files in the run directory (`local_backlog`). See
-[Local backlog](RUNBOOK.md#local-backlog).
+validator refuses any workflow where a merge could be reached another way.
+Where a task stops is `stop_after` in the config: `branch`, `pr` (the default),
+or `merge`.
 
 ## Documentation
 
 | | |
 |---|---|
 | [TUTORIAL.md](TUTORIAL.md) | Human-paced walkthrough: build, validate, drive one issue, go live |
-| [RUNBOOK.md](RUNBOOK.md) | The agent's operating reference: bring-up, supervision, escalations, teardown. Written for the agent, readable by a human |
-| [docs/WORKFLOW.md](docs/WORKFLOW.md) | The YAML config: states, gates, decisions, liveness bounds, the seven safety invariants |
-| [docs/CLI.md](docs/CLI.md) | Every `orchestratord` command and the MCP control surface |
+| [RUNBOOK.md](RUNBOOK.md) | The agent's operating reference: bring-up, the launch line for each agent, supervision, escalations, teardown. Written for the agent, readable by a human |
+| [docs/WORKFLOW.md](docs/WORKFLOW.md) | The YAML config: states, gates, decisions, `stop_after`, liveness bounds, the seven safety invariants |
+| [docs/CLI.md](docs/CLI.md) | Installing the binary, every `orchestratord` command, and the MCP control surface |
 | [docs/DESIGN.md](docs/DESIGN.md) | Architecture and the review → merge loop in detail |
 | [ROADMAP.md](ROADMAP.md) | What is deferred and why |
 | [`.claude/`](.claude/) | The `/start` command and the three skills it runs: `setup-orchestrator`, `plan-issues`, `operate-orchestrator` |

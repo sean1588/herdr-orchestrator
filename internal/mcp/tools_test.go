@@ -107,6 +107,34 @@ func TestGetAudit(t *testing.T) {
 	}
 }
 
+func TestGetAudit_Note(t *testing.T) {
+	const note = "- Severity: Nit ..."
+	audit := map[string][]store.AuditEntry{
+		"issue-7": {
+			{TaskID: "issue-7", TS: time.Date(2026, 7, 3, 10, 0, 0, 0, time.UTC), FromState: "queued", ToState: "implementing", Trigger: "scheduled"},
+			{TaskID: "issue-7", TS: time.Date(2026, 7, 3, 10, 5, 0, 0, time.UTC), FromState: "pr_open", ToState: "approved", Trigger: "agent.done", Result: "approve", Note: note},
+		},
+	}
+	h := newTestHandler(fakeReader{tasks: sampleTasks(), audit: audit}, &fakeController{})
+	res, _ := call(h, "get_audit", 7)
+	if res.IsError {
+		t.Fatalf("get_audit 7 should succeed: %+v", res)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows, want 2: %s", len(rows), res.Content[0].Text)
+	}
+	if _, ok := rows[0]["note"]; ok {
+		t.Errorf("a row with no feedback should omit note: %s", res.Content[0].Text)
+	}
+	if rows[1]["note"] != note {
+		t.Errorf("note = %v, want %q", rows[1]["note"], note)
+	}
+}
+
 func TestCancelTool(t *testing.T) {
 	fc := &fakeController{}
 	h := newTestHandler(fakeReader{tasks: sampleTasks()}, fc)

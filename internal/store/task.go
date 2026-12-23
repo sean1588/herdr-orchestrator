@@ -61,6 +61,9 @@ type AuditEntry struct {
 	ToState   string
 	Trigger   string // the trigger that fired, e.g. "agent.done", "timeout"
 	Result    string // gate/verdict outcome, e.g. "pass", "fail", ""
+	// Note is the decision agent's feedback on the transition that verdict
+	// caused. Empty when the transition did not come from a decision.
+	Note string
 }
 
 // ErrNotFound is returned when a task id has no row.

@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS audit (
     from_state TEXT NOT NULL,
     to_state   TEXT NOT NULL,
     trigger    TEXT NOT NULL,
-    result     TEXT NOT NULL
+    result     TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_task ON audit(task_id, id);
@@ -111,6 +112,13 @@ func applyMigrations(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, m.stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("store: migrate %s: %w", m.name, err)
 		}
+	}
+	// Decision feedback rides on the audit row of the transition it caused.
+	// A database created before the column has the table and not the column;
+	// ADD COLUMN backfills existing rows with ''.
+	const addAuditNote = `ALTER TABLE audit ADD COLUMN note TEXT NOT NULL DEFAULT ''`
+	if _, err := db.ExecContext(ctx, addAuditNote); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return fmt.Errorf("store: migrate audit note: %w", err)
 	}
 	return migrateIssueToKey(ctx, db)
 }
@@ -307,9 +315,9 @@ func (s *Store) AppendAudit(ctx context.Context, e AuditEntry) error {
 		ts = s.now()
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO audit (task_id, ts, from_state, to_state, trigger, result)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		e.TaskID, ts.Format(timeLayout), e.FromState, e.ToState, e.Trigger, e.Result,
+		INSERT INTO audit (task_id, ts, from_state, to_state, trigger, result, note)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.TaskID, ts.Format(timeLayout), e.FromState, e.ToState, e.Trigger, e.Result, e.Note,
 	)
 	if err != nil {
 		return fmt.Errorf("store: append audit for %q: %w", e.TaskID, err)
@@ -343,7 +351,7 @@ func (s *Store) StateEntryTime(ctx context.Context, taskID, state string) (time.
 // Audit returns the task's audit rows in chronological (insertion) order.
 func (s *Store) Audit(ctx context.Context, taskID string) ([]AuditEntry, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT task_id, ts, from_state, to_state, trigger, result
+		SELECT task_id, ts, from_state, to_state, trigger, result, note
 		FROM audit WHERE task_id = ? ORDER BY id`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("store: audit for %q: %w", taskID, err)
@@ -356,7 +364,7 @@ func (s *Store) Audit(ctx context.Context, taskID string) ([]AuditEntry, error) 
 			e     AuditEntry
 			tsStr string
 		)
-		if err := rows.Scan(&e.TaskID, &tsStr, &e.FromState, &e.ToState, &e.Trigger, &e.Result); err != nil {
+		if err := rows.Scan(&e.TaskID, &tsStr, &e.FromState, &e.ToState, &e.Trigger, &e.Result, &e.Note); err != nil {
 			return nil, fmt.Errorf("store: audit for %q: %w", taskID, err)
 		}
 		if e.TS, err = time.Parse(timeLayout, tsStr); err != nil {

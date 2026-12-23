@@ -489,7 +489,7 @@ func (e *Engine) redrive(ctx context.Context, task *store.Task) (string, error) 
 	task.RetryCounts = nil
 	task.AgentStatus = ""
 	task.AgentStatusAt = time.Time{}
-	if err := e.advance(ctx, task, entry, "operator.redrive", ""); err != nil {
+	if err := e.advance(ctx, task, entry, "operator.redrive", "", ""); err != nil {
 		return task.CurrentState, fmt.Errorf("redrive %s: %w", task.ID, err)
 	}
 	return e.drive(ctx, task)
@@ -544,7 +544,7 @@ func (e *Engine) settleDeadline(ctx context.Context, task *store.Task) (string, 
 
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	if err := e.advance(sctx, task, target, "drive_deadline", why); err != nil {
+	if err := e.advance(sctx, task, target, "drive_deadline", why, ""); err != nil {
 		return from, fmt.Errorf("settle drive deadline: %w", err)
 	}
 	e.notifyTerminalAlert(sctx, task)
@@ -633,7 +633,7 @@ func (e *Engine) driveLoop(ctx context.Context, task *store.Task) (string, error
 			e.log.Info("halt (action)", "task", task.ID, "state", task.CurrentState, "trigger", trigger, "result", result)
 			return task.CurrentState, nil
 		}
-		if err := e.advance(ctx, task, next, trigger, result); err != nil {
+		if err := e.advance(ctx, task, next, trigger, result, e.decisionNote(task, trigger)); err != nil {
 			return task.CurrentState, err
 		}
 		transitioned = true
@@ -1340,7 +1340,7 @@ func (e *Engine) reconcile(ctx context.Context, task *store.Task) error {
 			if target == "" {
 				return fmt.Errorf("reconcile: implementing has no agent.done pass branch")
 			}
-			return e.advance(ctx, task, target, "reconcile", "pass")
+			return e.advance(ctx, task, target, "reconcile", "pass", "")
 		}
 	}
 	return e.store.UpdateTask(ctx, task)
@@ -1361,8 +1361,9 @@ func (e *Engine) doneBranchTarget(stateName, verdict string) string {
 }
 
 // advance records the transition (audit + state change) and persists the task.
-// This is the single mutation point for task state.
-func (e *Engine) advance(ctx context.Context, task *store.Task, next, trigger, result string) error {
+// This is the single mutation point for task state. note is the decision
+// agent's feedback for this transition, or "" when it did not come from one.
+func (e *Engine) advance(ctx context.Context, task *store.Task, next, trigger, result, note string) error {
 	from := task.CurrentState
 	if err := e.store.AppendAudit(ctx, store.AuditEntry{
 		TaskID:    task.ID,
@@ -1370,6 +1371,7 @@ func (e *Engine) advance(ctx context.Context, task *store.Task, next, trigger, r
 		ToState:   next,
 		Trigger:   trigger,
 		Result:    result,
+		Note:      note,
 	}); err != nil {
 		return fmt.Errorf("audit %s->%s: %w", from, next, err)
 	}
@@ -1622,7 +1624,7 @@ func (e *Engine) isHalt(state string) bool {
 func (e *Engine) settleCancelled(ctx context.Context, task *store.Task) (string, error) {
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	if err := e.advance(sctx, task, CancelState, "operator.cancel", ""); err != nil {
+	if err := e.advance(sctx, task, CancelState, "operator.cancel", "", ""); err != nil {
 		return task.CurrentState, fmt.Errorf("settle cancelled: %w", err)
 	}
 	e.log.Info("task cancelled by operator", "task", task.ID)

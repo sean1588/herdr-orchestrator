@@ -137,7 +137,7 @@ non-loopback address.
 | --- | --- | --- |
 | `list_tasks` | — | list every task with its state, branch, PR, retries, and liveness |
 | `get_task` | `key` | one task's current view |
-| `get_audit` | `key` | a task's state-transition history |
+| `get_audit` | `key` | a task's state-transition history; decision rows carry the agent's feedback as `note` |
 | `cancel_task` | `key` | cancel the running drive; it settles to `cancelled` |
 | `enqueue_task` | `key` | (re-)drive a task by its source key: a cancelled or escalated task starts over; idempotent if running; refused if merged or closed |
 | `message_task` | `key`, `text` | submit one line at a running agent's idle prompt (verified like the kickoff; never into a dialog) |

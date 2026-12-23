@@ -105,6 +105,27 @@ func decisionForState(st config.State) string {
 	return ""
 }
 
+// decisionNote is the feedback recorded on the audit row of a transition.
+// Only agent.done leaving a state that evaluates a decision has any: that
+// file is the verdict evaluateDecision just accepted, and it is still on
+// disk — the next round clears it when its agent is spawned. Any other
+// transition records nothing. A read failure is logged and stored as empty.
+// The verdict already chose the branch, so a missing file must not fail the drive.
+func (e *Engine) decisionNote(task *store.Task, trigger string) string {
+	if trigger != "agent.done" {
+		return ""
+	}
+	if decisionForState(e.wf.States[task.CurrentState]) == "" {
+		return ""
+	}
+	v, err := readVerdict(e.taskDir, task.ID)
+	if err != nil {
+		e.log.Warn("recording decision feedback: verdict unreadable", "task", task.ID, "err", err)
+		return ""
+	}
+	return v.Feedback
+}
+
 // reviewerTask builds the reviewer's context file (the decision rubric, a
 // pointer at the handed-over change, and the task title and body) and a
 // single-line kickoff instructing it to write the verdict file. The task text

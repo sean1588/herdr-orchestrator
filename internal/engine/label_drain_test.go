@@ -40,7 +40,7 @@ func TestEscalate_DrainsSourceLabel(t *testing.T) {
 	e := newEngine(t, st, &fakeBackend{}, gh, 5*time.Second)
 	task := seedAt(t, st, "escalated", 0, nil)
 
-	if err := e.advance(context.Background(), task, "escalated", "test", ""); err != nil {
+	if err := e.advance(context.Background(), task, "escalated", "test", "", ""); err != nil {
 		t.Fatalf("advance: %v", err)
 	}
 	if !slices.Equal(gh.removedLabels, []string{"5:agent-ready"}) {
@@ -73,7 +73,7 @@ func TestInFlightTransition_KeepsSourceLabel(t *testing.T) {
 	e := newEngine(t, st, &fakeBackend{}, gh, 5*time.Second)
 	task := seedAt(t, st, "queued", 0, nil)
 
-	if err := e.advance(context.Background(), task, "implementing", "scheduled", ""); err != nil {
+	if err := e.advance(context.Background(), task, "implementing", "scheduled", "", ""); err != nil {
 		t.Fatalf("advance: %v", err)
 	}
 	if len(gh.removedLabels) != 0 {

@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/sean1588/herdr-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/sean1588/herdr-orchestrator/actions/workflows/ci.yml)
 
-Turns issues into reviewed pull requests, unattended. You choose how far it
-goes: a reviewed branch, an open PR, or the merge.
+Turns issues into reviewed pull requests, unattended. You choose where it
+stops: a reviewed branch, an open PR, or a merged one.
 
 Label an issue, and a daemon spawns a coding agent in its own git worktree,
 waits for the PR, spawns a second agent to review it against a rubric, and sends

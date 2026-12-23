@@ -1,0 +1,384 @@
+{
+  "meta": {
+    "repository": {
+      "url": "https://github.com/sean1588/herdr-orchestrator",
+      "revision": "ccd5ae4b14323d6c27b33b1baaa550c8bab381d6"
+    },
+    "locale": "en",
+    "output": "architecture.html",
+    "quality_profile": "showcase",
+    "title": "herdr-orchestrator: from task to reviewed pull request"
+  },
+  "components": [
+    {
+      "id": "issues",
+      "type": "external",
+      "label": "GitHub issues",
+      "sublabel": "agent-ready label",
+      "sources": [
+        {
+          "path": "internal/github/source.go",
+          "line": 43,
+          "end_line": 45
+        }
+      ]
+    },
+    {
+      "id": "backlog",
+      "type": "external",
+      "label": "Local backlog",
+      "sublabel": "Markdown task files",
+      "sources": [
+        {
+          "path": "internal/backlog/backlog.go",
+          "line": 59,
+          "end_line": 61
+        }
+      ]
+    },
+    {
+      "id": "scheduler",
+      "type": "backend",
+      "label": "Scheduler",
+      "sublabel": "Polls sources, runs workers",
+      "sources": [
+        {
+          "path": "internal/scheduler/scheduler.go",
+          "line": 164,
+          "end_line": 166
+        },
+        {
+          "path": "internal/scheduler/scheduler.go",
+          "line": 223,
+          "end_line": 223
+        }
+      ]
+    },
+    {
+      "id": "engine",
+      "type": "backend",
+      "label": "Engine",
+      "sublabel": "Runs the YAML state graph",
+      "tag": "core",
+      "sources": [
+        {
+          "path": "internal/engine/engine.go",
+          "line": 597,
+          "end_line": 599
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "Task store",
+      "sublabel": "SQLite: tasks + audit log",
+      "tag": "storage",
+      "sources": [
+        {
+          "path": "internal/store/store.go",
+          "line": 43,
+          "end_line": 52
+        },
+        {
+          "path": "internal/store/store.go",
+          "line": 67,
+          "end_line": 67
+        }
+      ]
+    },
+    {
+      "id": "mcp",
+      "type": "backend",
+      "label": "MCP control server",
+      "sublabel": "Loopback JSON-RPC + read-only dashboard",
+      "sources": [
+        {
+          "path": "internal/mcp/server.go",
+          "line": 77,
+          "end_line": 80
+        },
+        {
+          "path": "internal/ui/handler.go",
+          "line": 23,
+          "end_line": 23
+        }
+      ]
+    },
+    {
+      "id": "agents",
+      "type": "external",
+      "label": "Agents in herdr panes",
+      "sublabel": "Triager, implementer, reviewer",
+      "sources": [
+        {
+          "path": "internal/exec/herdr.go",
+          "line": 88,
+          "end_line": 90
+        },
+        {
+          "path": "examples/default-pipeline.yaml",
+          "line": 66,
+          "end_line": 66
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "type": "external",
+      "label": "GitHub repo",
+      "sublabel": "Pull request, CI, merge",
+      "sources": [
+        {
+          "path": "internal/github/status.go",
+          "line": 39,
+          "end_line": 39
+        },
+        {
+          "path": "internal/github/merge.go",
+          "line": 19,
+          "end_line": 20
+        }
+      ]
+    },
+    {
+      "id": "operator",
+      "type": "frontend",
+      "label": "A supervising agent",
+      "sublabel": "Claude Code, Codex or Cursor",
+      "sources": [
+        {
+          "path": "internal/mcp/tools.go",
+          "line": 37,
+          "end_line": 43
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "orchestratord daemon",
+      "wraps": [
+        "scheduler",
+        "engine",
+        "store",
+        "mcp"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "issues",
+      "to": "scheduler",
+      "label": "Labeled, unblocked issues",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "internal/scheduler/scheduler.go",
+          "line": 223,
+          "end_line": 223
+        },
+        {
+          "path": "internal/github/source.go",
+          "line": 43,
+          "end_line": 43
+        }
+      ],
+      "id": "edge1"
+    },
+    {
+      "from": "backlog",
+      "to": "scheduler",
+      "label": "Ready task files",
+      "citations": [
+        {
+          "path": "internal/backlog/backlog.go",
+          "line": 59,
+          "end_line": 59
+        }
+      ],
+      "id": "edge2"
+    },
+    {
+      "from": "scheduler",
+      "to": "engine",
+      "label": "Drive one task",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "internal/scheduler/scheduler.go",
+          "line": 319,
+          "end_line": 319
+        }
+      ],
+      "id": "edge3"
+    },
+    {
+      "from": "engine",
+      "to": "store",
+      "label": "State + audit row",
+      "citations": [
+        {
+          "path": "internal/engine/engine.go",
+          "line": 1366,
+          "end_line": 1368
+        }
+      ],
+      "id": "edge4"
+    },
+    {
+      "from": "engine",
+      "to": "agents",
+      "label": "Spawn + kickoff",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "internal/engine/engine.go",
+          "line": 1205,
+          "end_line": 1205
+        },
+        {
+          "path": "internal/exec/herdr.go",
+          "line": 88,
+          "end_line": 88
+        }
+      ],
+      "id": "edge5"
+    },
+    {
+      "from": "agents",
+      "to": "engine",
+      "label": "Status events, verdict file",
+      "citations": [
+        {
+          "path": "internal/exec/herdr.go",
+          "line": 366,
+          "end_line": 366
+        },
+        {
+          "path": "internal/engine/decision.go",
+          "line": 42,
+          "end_line": 42
+        }
+      ],
+      "id": "edge6"
+    },
+    {
+      "from": "agents",
+      "to": "github",
+      "label": "Push branch, open PR",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "internal/engine/delivery.go",
+          "line": 38,
+          "end_line": 38
+        }
+      ],
+      "id": "edge7"
+    },
+    {
+      "from": "github",
+      "to": "engine",
+      "label": "PR status + CI checks",
+      "citations": [
+        {
+          "path": "internal/engine/engine.go",
+          "line": 1115,
+          "end_line": 1115
+        },
+        {
+          "path": "internal/engine/engine.go",
+          "line": 1128,
+          "end_line": 1128
+        },
+        {
+          "path": "internal/github/status.go",
+          "line": 39,
+          "end_line": 39
+        }
+      ],
+      "id": "edge8"
+    },
+    {
+      "from": "engine",
+      "to": "github",
+      "label": "Opt-in: gate passes → merge",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "internal/engine/merge.go",
+          "line": 42,
+          "end_line": 42
+        },
+        {
+          "path": "internal/github/merge.go",
+          "line": 20,
+          "end_line": 20
+        }
+      ],
+      "id": "edge9"
+    },
+    {
+      "from": "operator",
+      "to": "mcp",
+      "label": "Watch tasks, cancel, re-run",
+      "citations": [
+        {
+          "path": "internal/mcp/tools.go",
+          "line": 37,
+          "end_line": 43
+        }
+      ],
+      "id": "edge10"
+    },
+    {
+      "from": "mcp",
+      "to": "store",
+      "label": "Read tasks + audit",
+      "citations": [
+        {
+          "path": "cmd/orchestratord/main.go",
+          "line": 616,
+          "end_line": 616
+        }
+      ],
+      "id": "edge11"
+    },
+    {
+      "from": "mcp",
+      "to": "scheduler",
+      "label": "Cancel, enqueue, promote",
+      "citations": [
+        {
+          "path": "internal/scheduler/scheduler.go",
+          "line": 120,
+          "end_line": 134
+        }
+      ],
+      "id": "edge12"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Merge is gate-only",
+      "items": [
+        "Config validation rejects a workflow that reaches merge without a gate."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "stop_after sets the halt",
+      "items": [
+        "Stops at a reviewed branch, an open PR (default), or the merge."
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "layout": {
+    "mode": "auto"
+  }
+}

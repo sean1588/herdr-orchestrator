@@ -78,6 +78,31 @@ func TestEmbeddedReviewRubricNamesPreviousRoundHeading(t *testing.T) {
 	}
 }
 
+// Each finding is checked before the verdict. The three headings stay in that
+// order, and the lines that preferred request_changes when in doubt or called
+// a Minor "not blocking" stay out of the rubric.
+func TestEmbeddedReviewRubricVerifiesFindingsBeforeVerdict(t *testing.T) {
+	data, err := FS.ReadFile("prompts/review.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	findings := strings.Index(body, "\n## Findings\n")
+	verify := strings.Index(body, "\n## Verify every finding\n")
+	verdict := strings.Index(body, "\n## Verdict\n")
+	if findings < 0 || verify < 0 || verdict < 0 || findings >= verify || verify >= verdict {
+		t.Errorf("prompts/review.md section order = Findings %d, Verify %d, Verdict %d; want Findings, then Verify every finding, then Verdict", findings, verify, verdict)
+	}
+	for _, gone := range []string{
+		"Prefer `request_changes` over `approve`",
+		"not blocking",
+	} {
+		if strings.Contains(body, gone) {
+			t.Errorf("prompts/review.md still contains %q", gone)
+		}
+	}
+}
+
 func TestEmbeddedExampleContainsPlaceholders(t *testing.T) {
 	data, err := FS.ReadFile("default-pipeline.yaml")
 	if err != nil {

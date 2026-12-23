@@ -5,9 +5,9 @@
 Turns tasks into reviewed code, unattended. You choose where it stops: a
 reviewed branch, an open PR, or a merged one.
 
-Queue a task, either a GitHub issue or a file in a local backlog. A daemon
-spawns a coding agent in its own git worktree, then a second agent to review the
-work against a rubric, and sends it back with the findings until it passes. By
+Queue a task (a GitHub issue or a local backlog file), and a daemon spawns a
+coding agent in its own git worktree, then a second agent to review the work
+against a rubric, and sends it back with the findings until it passes. By
 default it stops at an open pull request. If you opt in, it squash-merges once
 CI is green and the branch is mergeable. Every state, gate, and timeout is in one
 YAML file. Every merge is decided by GitHub's own signals, never by an agent's

@@ -531,8 +531,9 @@ the trigger tells you why:
 - `changes_requested → escalated` on `retry_exhausted` → the change cap was hit.
 - `changes_requested → escalated` on `agent.done` (`fail`) → the resumed
   implementer reported done without moving the PR head (`head_moved` gate). It
-  addressed nothing, so it was stopped rather than sent back to the reviewer with
-  unchanged code. Read the pane read-only and the feedback file to see why.
+  neither changed the code nor recorded a decline, so it was stopped rather
+  than sent back to the reviewer with unchanged code. Read the pane read-only
+  and the feedback file to see why.
 - `blocked_on_gate → escalated` on `timeout` → the merge gate never cleared
   (CI red, missing approval, or conflicts).
 

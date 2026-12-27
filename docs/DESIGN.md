@@ -57,7 +57,9 @@ Past `pr_open` the engine runs the rest of the pipeline:
   reviewer's `feedback`, and loops back to `pr_open` only once the PR head has
   actually moved (`pr_exists` + `github_commits`) — an agent that reports done
   having committed nothing escalates rather than sending the reviewer back to
-  unchanged code. It gives up to `escalated` once
+  unchanged code. The implementer fixes or declines each finding, records which
+  in a commit message, and the re-review judges a declined finding on its
+  reason. It gives up to `escalated` once
   `policies.retry_caps.changes_requested` is exceeded.
 - **Merge gate.** `approved` evaluates the merge gate (by default `ci_green` +
   `no_conflicts`, that is `github_checks` + `github_mergeable`; add `approvals`,

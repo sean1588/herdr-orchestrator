@@ -393,18 +393,88 @@ func TestDeliveryText_PRAndMergeUnchanged(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantFB := fmt.Sprintf("# Address review feedback\n\nThe reviewer requested changes on PR #%d (branch %s):\n\n%s\n", n, task.Branch, "do X")
+			intro := fmt.Sprintf("The reviewer requested changes on PR #%d (branch %s).", n, task.Branch)
+			wantFB := wantReworkFile(intro, e.taskFilePath(task), "do X")
 			if string(fb) != wantFB {
 				t.Errorf("rework file = %q, want %q", fb, wantFB)
 			}
+			if strings.Index(string(fb), "## How to respond") > strings.Index(string(fb), "## Findings") {
+				t.Errorf("rework file puts findings before how to respond:\n%s", fb)
+			}
 			wantFBKick := fmt.Sprintf(
-				"Address the review feedback in %s on branch %s, then commit and run 'git push -u origin %s' so PR #%d updates. Stop when pushed.",
+				"Respond to the review feedback in %s on branch %s the way that file describes, then commit and run 'git push -u origin %s' so PR #%d updates. Stop when pushed.",
 				fbPath, task.Branch, task.Branch, n)
 			if fbKick != wantFBKick {
 				t.Errorf("rework kickoff = %q, want %q", fbKick, wantFBKick)
 			}
 		})
 	}
+}
+
+// TestReworkFile_NoPR is the branch artifact: the same file as a PR rework
+// except the first sentence, which does not mention a pull request.
+func TestReworkFile_NoPR(t *testing.T) {
+	e := newEngine(t, newStore(t), &fakeBackend{}, &fakeGH{}, 5*time.Second)
+	task := &store.Task{
+		ID: "issue-7", Key: "7", Branch: "agent/issue-7",
+		CurrentState: "changes_requested",
+	}
+	writeVerdict(t, e.taskDir, task.ID, `{"verdict":"request_changes","feedback":"do X"}`)
+	fbPath, fbKick, err := e.feedbackTask(task, "review_feedback")
+	if err != nil {
+		t.Fatalf("feedbackTask: %v", err)
+	}
+	fb, err := os.ReadFile(fbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro := fmt.Sprintf("The reviewer requested changes on branch %s.", task.Branch)
+	want := wantReworkFile(intro, e.taskFilePath(task), "do X")
+	if string(fb) != want {
+		t.Errorf("rework file = %q, want %q", fb, want)
+	}
+	if strings.Contains(string(fb), "PR #") {
+		t.Errorf("branch rework file mentions a PR:\n%s", fb)
+	}
+	wantKick := fmt.Sprintf(
+		"Respond to the review feedback in %s on branch %s the way that file describes, then commit. Do not push and do not open a pull request. Stop when everything is committed.",
+		fbPath, task.Branch)
+	if fbKick != wantKick {
+		t.Errorf("rework kickoff = %q, want %q", fbKick, wantKick)
+	}
+}
+
+// wantReworkFile is the rework context file from the issue, with the artifact's
+// first sentence and the original task path filled in.
+func wantReworkFile(intro, taskFile, feedback string) string {
+	return fmt.Sprintf("# Address review feedback\n"+
+		"\n"+
+		"%s The findings are\n"+
+		"at the end of this file. The original task, with its acceptance criteria, is in\n"+
+		"%s. Read it first.\n"+
+		"\n"+
+		"## How to respond\n"+
+		"\n"+
+		"For each finding, do one of two things:\n"+
+		"\n"+
+		"- **Fix it.** Fix the problem the finding describes. The Suggestion is one way\n"+
+		"  to do that; a different change that solves the same problem is fine.\n"+
+		"- **Decline it.** Only with evidence: the code at a `file:line` that shows the\n"+
+		"  claim is wrong, a test that fails when the suggestion is applied, an\n"+
+		"  acceptance criterion the finding contradicts, or a concrete cost of making\n"+
+		"  the change: what it adds, what it breaks, or how it goes beyond the task.\n"+
+		"  Name the cost. Disagreeing without one is not a reason.\n"+
+		"\n"+
+		"Say what you did with each finding in a commit message, by its number:\n"+
+		"`1: fixed`, `2: fixed another way, because ...`, `3: declined, because ...`.\n"+
+		"The next reviewer reads that message and nothing else from you.\n"+
+		"\n"+
+		"If you decline every finding there is nothing to commit. Record your reasons\n"+
+		"with `git commit --allow-empty` so the reviewer still gets them.\n"+
+		"\n"+
+		"## Findings\n"+
+		"\n"+
+		"%s\n", intro, taskFile, feedback)
 }
 
 // TestKickoff_RoleOverridesDelivery: a role kickoff wins at every stop level.

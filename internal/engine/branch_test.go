@@ -394,7 +394,11 @@ func TestDeliveryText_PRAndMergeUnchanged(t *testing.T) {
 				t.Fatal(err)
 			}
 			intro := fmt.Sprintf("The reviewer requested changes on PR #%d (branch %s).", n, task.Branch)
-			wantFB := wantReworkFile(intro, e.taskFilePath(task), "do X")
+			taskFile, err := e.writeTaskFile(context.Background(), task)
+			if err != nil {
+				t.Fatalf("writeTaskFile: %v", err)
+			}
+			wantFB := wantReworkFile(intro, taskFile, "do X")
 			if string(fb) != wantFB {
 				t.Errorf("rework file = %q, want %q", fb, wantFB)
 			}
@@ -429,7 +433,11 @@ func TestReworkFile_NoPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	intro := fmt.Sprintf("The reviewer requested changes on branch %s.", task.Branch)
-	want := wantReworkFile(intro, e.taskFilePath(task), "do X")
+	taskFile, err := e.writeTaskFile(context.Background(), task)
+	if err != nil {
+		t.Fatalf("writeTaskFile: %v", err)
+	}
+	want := wantReworkFile(intro, taskFile, "do X")
 	if string(fb) != want {
 		t.Errorf("rework file = %q, want %q", fb, want)
 	}

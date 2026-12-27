@@ -103,6 +103,29 @@ func TestEmbeddedReviewRubricVerifiesFindingsBeforeVerdict(t *testing.T) {
 	}
 }
 
+// A re-review judges a declined finding on the reason, and a request_changes
+// item says what is wrong. The phrases wrap, so compare them with the
+// whitespace collapsed.
+func TestEmbeddedReviewRubricJudgesADecline(t *testing.T) {
+	data, err := FS.ReadFile("prompts/review.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	collapsed := strings.Join(strings.Fields(string(data)), " ")
+	for _, phrase := range []string{
+		"Declined with a reason",
+		"addressed or withdrawn",
+		"who reads that text and the task",
+	} {
+		if !strings.Contains(collapsed, phrase) {
+			t.Errorf("prompts/review.md does not contain %q", phrase)
+		}
+	}
+	if strings.Contains(collapsed, "who reads only that text") {
+		t.Error(`prompts/review.md still contains "who reads only that text"`)
+	}
+}
+
 func TestEmbeddedExampleContainsPlaceholders(t *testing.T) {
 	data, err := FS.ReadFile("default-pipeline.yaml")
 	if err != nil {

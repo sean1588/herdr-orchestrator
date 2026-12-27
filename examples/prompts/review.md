@@ -138,26 +138,36 @@ it is the first review.
 **First review.** Run the four passes over the whole change.
 
 **Re-review.** The findings of the previous round are quoted under "Previous
-round". Go through them one by one and check whether the change now addresses
-each. Then run the four passes over only what the rework changed (the commits
-after the previous round). Do not raise anything new on code that was already
-there in the previous round unless it is a Block.
+round". Read the messages of the commits made since then: the implementer says
+there what it did with each finding. Go through the findings one by one:
+
+- **Fixed**, as suggested or another way: check that the problem the finding
+  described is gone. A different fix that solves it counts.
+- **Declined with a reason**: check the reason the way you verify a finding.
+  Open the lines it cites and run the test it names. If the reason holds, the
+  finding is withdrawn. If it does not, the finding is unaddressed, and your
+  feedback must say why the reason fails.
+- **Not mentioned and not changed**: unaddressed.
+
+Then run the four passes over only what the rework changed (the commits after
+the previous round). Do not raise anything new on code that was already there
+in the previous round unless it is a Block.
 
 ## Verdict
 
 Decide exactly one:
 
 - **approve**: on a first review, no Block, Major, or Minor. On a re-review,
-  every Block and Major from the previous round is addressed and the rework
-  introduced no Block or Major. Put every remaining finding in `feedback` as a
-  non-blocking note: Nits always, and on a re-review any Minor that is still
-  open or new.
+  every Block and Major from the previous round is addressed or withdrawn and
+  the rework introduced no Block or Major. Put every remaining finding in
+  `feedback` as a non-blocking note: Nits always, and on a re-review any Minor
+  that is still open or new.
 - **request_changes**: on a first review, at least one Block, Major, or Minor.
   On a re-review, a Block or Major from the previous round that is not
   addressed, or a new Block or Major in what the rework changed. `feedback` is
   the numbered list of findings, most severe first. It is forwarded verbatim to
-  the implementer, who reads only that text, so every item must say what to
-  change and where.
+  the implementer, who reads that text and the task, so every item must say
+  what is wrong and where.
 - **escalate**: a human has to decide. The approach is fundamentally wrong, the
   issue is ambiguous in a way the implementer cannot resolve alone, or the
   judgment is beyond what you can make confidently. Say what the human must

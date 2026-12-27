@@ -132,13 +132,13 @@ func (a prArtifact) reviewKickoff(path string, verdicts []string, verdictFile st
 }
 
 func (a prArtifact) reworkBody(feedback string) string {
-	return fmt.Sprintf("# Address review feedback\n\nThe reviewer requested changes on PR #%d (branch %s):\n\n%s\n",
-		prNum(a.task), a.task.Branch, feedback)
+	intro := fmt.Sprintf("The reviewer requested changes on PR #%d (branch %s).", prNum(a.task), a.task.Branch)
+	return reworkFile(intro, a.e.taskFilePath(a.task), feedback)
 }
 
 func (a prArtifact) reworkKickoff(path string) string {
 	return fmt.Sprintf(
-		"Address the review feedback in %s on branch %s, then commit and run 'git push -u origin %s' so PR #%d updates. Stop when pushed.",
+		"Respond to the review feedback in %s on branch %s the way that file describes, then commit and run 'git push -u origin %s' so PR #%d updates. Stop when pushed.",
 		path, a.task.Branch, a.task.Branch, prNum(a.task))
 }
 
@@ -166,12 +166,46 @@ func (a branchArtifact) reviewKickoff(path string, verdicts []string, verdictFil
 }
 
 func (a branchArtifact) reworkBody(feedback string) string {
-	return fmt.Sprintf("# Address review feedback\n\nThe reviewer requested changes on branch %s:\n\n%s\n",
-		a.task.Branch, feedback)
+	intro := fmt.Sprintf("The reviewer requested changes on branch %s.", a.task.Branch)
+	return reworkFile(intro, a.e.taskFilePath(a.task), feedback)
 }
 
 func (a branchArtifact) reworkKickoff(path string) string {
 	return fmt.Sprintf(
-		"Address the review feedback in %s on branch %s, then commit. Do not push and do not open a pull request. Stop when everything is committed.",
+		"Respond to the review feedback in %s on branch %s the way that file describes, then commit. Do not push and do not open a pull request. Stop when everything is committed.",
 		path, a.task.Branch)
+}
+
+// reworkFile is the context file a resumed implementer reads. intro is the
+// artifact's first sentence; the rest, including how to decline a finding, is
+// the same for a pull request and a branch.
+func reworkFile(intro, taskFile, feedback string) string {
+	return fmt.Sprintf("# Address review feedback\n"+
+		"\n"+
+		"%s The findings are\n"+
+		"at the end of this file. The original task, with its acceptance criteria, is in\n"+
+		"%s. Read it first.\n"+
+		"\n"+
+		"## How to respond\n"+
+		"\n"+
+		"For each finding, do one of two things:\n"+
+		"\n"+
+		"- **Fix it.** Fix the problem the finding describes. The Suggestion is one way\n"+
+		"  to do that; a different change that solves the same problem is fine.\n"+
+		"- **Decline it.** Only with evidence: the code at a `file:line` that shows the\n"+
+		"  claim is wrong, a test that fails when the suggestion is applied, an\n"+
+		"  acceptance criterion the finding contradicts, or a concrete cost of making\n"+
+		"  the change: what it adds, what it breaks, or how it goes beyond the task.\n"+
+		"  Name the cost. Disagreeing without one is not a reason.\n"+
+		"\n"+
+		"Say what you did with each finding in a commit message, by its number:\n"+
+		"`1: fixed`, `2: fixed another way, because ...`, `3: declined, because ...`.\n"+
+		"The next reviewer reads that message and nothing else from you.\n"+
+		"\n"+
+		"If you decline every finding there is nothing to commit. Record your reasons\n"+
+		"with `git commit --allow-empty` so the reviewer still gets them.\n"+
+		"\n"+
+		"## Findings\n"+
+		"\n"+
+		"%s\n", intro, taskFile, feedback)
 }

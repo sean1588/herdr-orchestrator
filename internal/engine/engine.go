@@ -1278,6 +1278,12 @@ func (e *Engine) agentTask(ctx context.Context, task *store.Task, st config.Stat
 	return taskFile, e.kickoff(r, task, taskFile), nil
 }
 
+// taskFilePath is where writeTaskFile puts the original task. The rework file
+// names this path instead of copying the task text.
+func (e *Engine) taskFilePath(task *store.Task) string {
+	return filepath.Join(e.taskDir, "task-"+task.ID+".md")
+}
+
 // writeTaskFile fetches the issue and writes its title+body to a context file.
 // The multi-line body is NEVER sent through the pane — only the kickoff is.
 func (e *Engine) writeTaskFile(ctx context.Context, task *store.Task) (string, error) {
@@ -1285,7 +1291,7 @@ func (e *Engine) writeTaskFile(ctx context.Context, task *store.Task) (string, e
 	if err != nil {
 		return "", fmt.Errorf("fetch source item %q: %w", task.Key, err)
 	}
-	path := filepath.Join(e.taskDir, "task-"+task.ID+".md")
+	path := e.taskFilePath(task)
 	body := fmt.Sprintf("# %s\n\n%s\n", issue.Title, issue.Body)
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		return "", fmt.Errorf("write task file: %w", err)

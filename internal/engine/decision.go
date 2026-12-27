@@ -228,9 +228,10 @@ func (e *Engine) triageTask(ctx context.Context, task *store.Task, decisionName 
 // feedbackTask builds the context file + kickoff for a resumed implementer. With
 // "review_feedback" it carries the reviewer's feedback (from the verdict file) so
 // the implementer addresses the requested changes and updates the handed-over
-// change. By the time a task reaches changes_requested the original implementer
-// pane is gone (the reviewer replaced the per-task workspace), so this is a
-// fresh implementer spawn.
+// change. The file also points at the original task and tells the implementer
+// how to decline a finding. By the time a task reaches changes_requested the
+// original implementer pane is gone (the reviewer replaced the per-task
+// workspace), so this is a fresh implementer spawn.
 func (e *Engine) feedbackTask(task *store.Task, with string) (taskFile, kickoff string, err error) {
 	feedback := ""
 	if with == "review_feedback" {
